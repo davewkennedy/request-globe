@@ -7,7 +7,7 @@ import { makeShield, SHIELD_R } from './shield.js';
 import { Arcs, curve } from './arcs.js';
 import { Film } from './post.js';
 import { Rig } from './camera.js';
-import { Hud } from './hud.js';
+import { Hud, SPEEDS } from './hud.js';
 import { Sound } from './audio.js';
 import { SERVER, KINDS, makeDay, firstAfter, turnedAway } from './traffic.js';
 import { Reader, loadGeo, readFiles, toDay } from './logs.js';
@@ -88,12 +88,19 @@ async function main() {
   let day = demo;
   const spots = new Map(), spot = (c) => { let p = spots.get(c); if (!p) spots.set(c, p = dir(c.lat, c.lon)); return p; };
   const placed = (e) => e.city && !e.city.home;
-  const SPEEDS = [30, 120, 400, 1200];
+
+  // choices kept from last time
+  const saved = (k) => { try { return (localStorage.getItem('globe-' + k) || '').split(',').map(Number).filter(Number.isFinite); } catch { return []; } };
+  const save = (k, list) => { try { localStorage.setItem('globe-' + k, list.map((x) => +x.toFixed(3)).join()); } catch { /* no storage: fine */ } };
+  const [view, light] = MANUAL ? [[], []] : [saved('view'), saved('light')];
 
   // ---- state -------------------------------------------------------------
   const S = {
-    t: +(Q.get('t') ?? 0.35 * 3600), now: 10, src: 'demo', live: false, speeds: SPEEDS, speed: SPEEDS[1], playing: true, flow: 1, idx: 0,
-    tour: !Q.has('still'), picked: null, riding: null, shown: KINDS.map(() => true), exposure: 1, real: 0,
+    t: +(Q.get('t') ?? 0.35 * 3600), now: 10, src: 'demo', live: false, speed: 120, playing: true, flow: 1, idx: 0,
+    fixed: view.length === 5,              // the Earth and the stars hold still
+    light: light.length === 4 ? { sunLat: light[0], sunLon: light[1], moonLat: light[2], moonLon: light[3] } : null,     // the sun holds still, here
+    held: null, room: 0,
+    tour: !Q.has('still') && view.length !== 5, picked: null, riding: null, shown: KINDS.map(() => true), exposure: 1, real: 0,
   };
   S.idx = firstAfter(day.ev, S.t);
   const due = [];                          // arrivals still to come, soonest first
@@ -110,32 +117,44 @@ async function main() {
     due.splice(i, 0, arc);
     return arc;
   }
+  const showing = (a, b) => { let n = 0; for (let i = a; i < b; i++) if (S.shown[day.ev[i].kind]) n++; return n; };
   function refill() {                      // after a jump, fill the sky as if it had been running
     arcs.clear(); shield.clear(); due.length = 0;
     S.idx = firstAfter(day.ev, S.t);
-    const from = firstAfter(day.ev, S.t - 2.4 * S.speed), many = S.idx - from, keep = Math.min(1, arcs.N * 0.6 / Math.max(1, many));
+    const from = firstAfter(day.ev, S.t - 2.4 * S.speed), keep = Math.min(1, arcs.N * 0.6 / Math.max(1, showing(from, S.idx)));
     for (let i = from; i < S.idx; i++) { const e = day.ev[i]; if (S.shown[e.kind] && e.seed < keep) launch(e, S.now - (S.t - e.t) / S.speed); }
     while (due.length && due[0].lands < S.now) due.shift();
   }
 
   const act = {
     toggle() { if (S.picked && !S.riding) { act.close(); S.playing = true; } else S.playing = !S.playing; if (!S.playing) S.live = false; state(); },
-    speed() {
-      const all = S.src === 'live' ? [...S.speeds, 'live'] : S.speeds;
-      const n = all[(all.indexOf(S.live ? 'live' : S.speed) + 1) % all.length];
-      if (n === 'live') toHead(); else { S.live = false; S.speed = n; }
+    speed(s) {
+      if (s === 'live') toHead(); else { S.live = false; S.speed = s; if (S.riding) S.riding.speed = s; }
       state();
     },
-    tour() { S.tour = !S.tour; if (S.tour) { act.close(); tour.next = 0; } state(); },
+    tour() { S.tour = !S.tour; if (S.tour) { if (S.fixed) act.fixed(); act.close(); tour.next = 0; } state(); },
+    fixed() {
+      S.fixed = !S.fixed;
+      if (S.fixed) { S.tour = false; if (S.riding) endRide(); rig.stay(); }
+      keepView(); state();
+    },
+    light() {
+      const s = sky(day.t0 + S.t * 1000);
+      S.light = S.light ? null : { sunLat: s.sunLat, sunLon: s.sunLon, moonLat: s.moonLat, moonLon: s.moonLon };
+      save('light', S.light ? Object.values(S.light) : []); state();
+    },
     sound() { sound.toggle(); hud.say(''); state(); },
     show(k, on) { S.shown[k] = on; if (!on) { const keep = S.picked; refill(); if (keep) act.close(); } },
     seek(t) {
       if (S.riding) endRide(true); act.close();
-      if (S.live) { S.live = false; S.speed = S.speeds[1]; }
+      if (S.live) { S.live = false; S.speed = 120; }
+      hud.holdTo = 0;
       const end = S.src === 'live' ? Math.min(day.span, head()) : day.span;
       if (S.src === 'live' && t >= end - 1) toHead(); else { S.t = clamp(t, 0, end - 1); refill(); }
       state();
     },
+    // to just before a wave, whatever the speed
+    jump(w) { act.seek(Math.max(0, (w.first ?? w.from) - 0.8 * (S.live ? 120 : S.speed))); },
     nudge(d) { act.seek((S.t + d * day.span + day.span) % day.span); },
     demo() { stopLive(); setDay(demo, 'demo', 0.35 * 3600); },
     async files(list) {
@@ -150,18 +169,18 @@ async function main() {
     ride() { if (S.picked) ride(S.picked.e); },
   };
   const hud = new Hud(day, SERVER, act);
-  const state = () => hud.state({ playing: S.playing, speed: S.live ? 'live' : S.speed, tour: S.tour, sound: sound.on });
+  const state = () => hud.state({ playing: S.playing, speed: S.live ? 'live' : S.speed, tour: S.tour, sound: sound.on, fixed: S.fixed, light: !S.light });
+  const keepView = () => save('view', S.fixed ? ['lat', 'lon', 'range', 'tilt', 'heading'].map((k) => rig.want[k]) : []);
+  addEventListener('pagehide', () => { if (S.fixed) keepView(); });
 
   // ---- which log we're watching ---------------------------------------------
   function setDay(d, src, t) {
     if (S.riding) endRide(true);
     act.close();
     day = d; S.src = src; S.live = false; S.playing = true;
-    const days = d.span / 86400, m = src !== 'files' ? 1 : days > 1 ? days : clamp(days * 2, 1 / 60, 1);
-    S.speeds = src === 'live' ? [1, 30, 120, 400] : SPEEDS.map((x) => Math.max(1, Math.round(x * m)));
-    S.speed = S.speeds[1]; S.t = t;
+    S.speed = SPEEDS.find((x) => d.span / x < 1000) || SPEEDS[SPEEDS.length - 1]; S.t = t;       // the whole of it in a quarter of an hour
     hud.setDay(d, src); refill(); state();
-    if (S.tour) { tour.i = -1; tour.next = 0; } else rig.flyTo({ lat: 20, lon: -104, range: 3.0, tilt: 0 }, 4);     // start where the server is
+    if (S.tour) { tour.i = -1; tour.next = 0; } else if (!S.fixed) rig.flyTo({ lat: 20, lon: -104, range: 3.0, tilt: 0 }, 4);     // start where the server is
   }
 
   // Live: the little server sends the last day of the log, then each new line
@@ -213,9 +232,9 @@ async function main() {
     const A = spot(e.city), ang = Math.acos(clamp(A.dot(shield.S), -1, 1));
     const secs = opt.secs ?? clamp(4.5 + 3.2 * ang, 5, 10), lift = 0.030 + 0.045 * ang;
     const arc = launch(e, S.now + (opt.lead ?? 1.5), { dur: secs, lift });
-    arc.special = true; S.riding = { arc, speed: S.speed }; S.speed = Math.min(S.speed, S.speeds[0]); S.playing = true;
+    arc.special = true; S.riding = { arc, speed: S.speed }; S.speed = Math.min(S.speed, 30); S.playing = true;
     const L = ang * (1 + lift), gap = 0.15 / L, up = new THREE.Vector3(), ahead = new THREE.Vector3(), m = new THREE.Matrix4(), side = new THREE.Vector3();
-    const endGap = Math.max(gap, (SHIELD_R + 0.16) / L);
+    const endGap = Math.max(gap, (SHIELD_R + 0.11) / L);
     const at = (t, out) => { if (t >= 0) return curve(arc, Math.min(t, 1), out); curve(arc, 0, out); curve(arc, 0.01, ahead).sub(out).multiplyScalar(-t / 0.01); return out.sub(ahead).normalize().multiplyScalar(1.0); };
     const flip = e.seed > 0.5 ? 1 : -1;
     rig.startRide({
@@ -226,7 +245,7 @@ async function main() {
         const ct = Math.min(h, arc.stop) - back;
         at(ct, p); up.copy(p).normalize();
         at(Math.max(0, Math.min(h, arc.stop)) + 0.02, v2); side.copy(v2).sub(p).cross(up).normalize();
-        p.addScaledVector(up, 0.046 + 0.04 * near).addScaledVector(side, flip * (0.020 + 0.085 * near));
+        p.addScaledVector(up, 0.046 + 0.014 * near).addScaledVector(side, flip * (0.020 + 0.045 * near));
         if (p.length() < 1.035) p.setLength(1.035);
         at(clamp(h, 0.02, arc.stop) + 0.01, v2); ahead.copy(v2).sub(p); const D = ahead.length(); ahead.divideScalar(D);
         const slope = ahead.dot(up); ahead.addScaledVector(up, -slope).normalize();        // level
@@ -295,14 +314,18 @@ async function main() {
     if (S.src === 'live' && !S.live && S.t >= head()) toHead();
     if (S.t >= day.span) { S.t -= day.span; S.idx = 0; }
 
-    // launch what is due, thinning it out if it would flood the sky
-    const end = firstAfter(day.ev, S.t), n = Math.max(0, end - S.idx), cap = Math.max(1, (quality.high ? 260 : 130) * Math.max(dt, 1 / 120));
+    // Launch what is due. At high speed a burst goes out as a quick volley,
+    // and a flood is thinned, with room saved up for the next burst.
+    const end = firstAfter(day.ev, S.t), n = showing(S.idx, end), most = quality.high ? 260 : 130, spread = Math.min(0.7, S.speed / 5000);
+    S.room = Math.min(most * 0.6, S.room + most * dt); const chance = S.room / Math.max(1, n);
     for (let i = S.idx; i < end; i++) {
       const e = day.ev[i];
       if (!S.shown[e.kind]) continue;
       hud.feed(e);
+      if (chance < 1 && Math.random() > chance) continue;
+      S.room--;
       const late = (S.t - e.t) / S.speed;
-      if (n <= cap || Math.random() < cap / n) launch(e, S.live && late > 0.5 ? S.now + Math.random() * Math.min(4, late) : S.now - late);
+      launch(e, S.live && late > 0.5 ? S.now + Math.random() * Math.min(4, late) : S.now - late + e.seed * spread);
     }
     S.idx = Math.max(S.idx, end);
     while (due.length && due[0].lands <= S.now) {
@@ -313,15 +336,19 @@ async function main() {
       if (sound.running) { v2.copy(v).project(rig.cam); sound.hit(a.kind, v2.x * 0.8, strong); }
     }
 
-    // sky for this moment
+    // sky for this moment, apart from what is being held
     const s = sky(day.t0 + S.t * 1000);
+    let drift = (0.6 + (day.t0 / 864e5 - 20808 + S.t / 86400) * 0.14) % (2 * Math.PI);          // of the clouds
+    if (S.fixed || S.light) { S.held = S.held || { gmst: s.gmst, drift }; s.gmst = S.held.gmst; drift = S.held.drift; } else S.held = null;
+    if (S.light) Object.assign(s, S.light);
+    s.still = S.fixed && !S.light;
     dir(s.sunLat, s.sunLon, sun); dir(s.moonLat, s.moonLon, moon);
-    eu.uSun.value.copy(sun); eu.uTime.value = S.now; eu.uDrift.value = (0.6 + (day.t0 / 864e5 - 20808 + S.t / 86400) * 0.14) % (2 * Math.PI);
+    eu.uSun.value.copy(sun); eu.uTime.value = S.now; eu.uDrift.value = drift;
     aurora.u.uSun.value.copy(sun); aurora.u.uNow.value = S.now; aurora.u.uGain.value = mix(1.0, 0.55, smooth(0, 1, S.lit || 0));
     eu.uMoon.value.copy(moon).multiplyScalar(0.5 - 0.5 * sun.dot(moon));
 
     tour.run(dt);
-    rig.update(dt, !rig.held && S.flow > 0.5 && !S.tour && !S.picked && performance.now() - rig.lastTouch > 4000);
+    rig.update(dt, !S.fixed && !rig.held && S.flow > 0.5 && !S.tour && !S.picked && performance.now() - rig.lastTouch > 4000);
     shield.uniforms.uUp.value = Math.min(1, shield.uniforms.uUp.value + dt / 2.6);
     shield.update(S.now, d);
     eu.uFlash.value.set(shield.heat.x, shield.heat.y, shield.heat.z, 0.55);
@@ -337,7 +364,9 @@ async function main() {
     film.final.uniforms.exposure.value = S.exposure;
     eu.uNightGain.value = mix(1.0, 0.75, lit);
     const gain = mix(0.62, 2.3, lit); arcs.u.uGain.value = gain; shield.uniforms.uGain.value = mix(0.75, 1.7, lit);
-    heavens.starMat.uniforms.gain.value = mix(1.0, 0.45, lit);
+    // held still, the stars keep one brightness while the light on the Earth comes and goes
+    heavens.starMat.uniforms.gain.value = s.still ? 1.2 / S.exposure : mix(1.0, 0.45, lit);
+    heavens.milky.material.uniforms.gain.value = s.still ? 0.12 / S.exposure : 0.08;
     heavens.update(s, sun, moon, rig.cam, W / H, film.w / W, dt, S.exposure);
 
     film.render(scene, rig.cam, S.real);
@@ -377,6 +406,7 @@ async function main() {
   // open on the far side with the sun behind the Earth, then swing around
   const open = sky(day.t0 + S.t * 1000);
   Object.assign(rig.now, { lat: -open.sunLat - 4, lon: open.sunLon + 180 - 11, range: 2.5, tilt: 0, heading: -12 }); Object.assign(rig.want, rig.now);
+  if (S.fixed) { const [lat, lon, range, tilt, heading] = view; Object.assign(rig.now, { lat, lon, range, tilt, heading }); Object.assign(rig.want, rig.now); rig.userTilt = true; }
   if (Q.has('cam')) { const [lat, lon, range, tilt, heading] = Q.get('cam').split(',').map(Number); Object.assign(rig.now, { lat, lon, range, tilt: tilt || 0, heading: heading || 0 }); Object.assign(rig.want, rig.now); rig.userTilt = true; }
   window.globe = { S, rig, arcs, shield, film, act, ride, frame, size, hud, renderer, tour, sound, eu, get day() { return day; }, get scale() { return scale; } };
   if (WEB || location.protocol === 'file:' || window.GLOBE_PACK) hud.can({ live: false, files: false });   // WEB: set by tools/build.mjs

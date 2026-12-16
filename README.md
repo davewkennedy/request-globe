@@ -83,12 +83,23 @@ something. It doesn't mean anyone got in.
 - **Click an arc** to see who sent it and what it was after. Then try
   "Ride along".
 - **Click or drag the timeline** to jump. Click a name to go to that wave.
-- **Click a count** at the top left to hide or show that kind of request.
+  In your own logs, NemesIIS visits get a name too.
+- **Click a count** at the top left to hide or show that kind of request,
+  in the sky and on the timeline.
+- **Click the speed** to pick another, from real time to 5 hours a second.
 - **Space** pauses, and the **arrow keys** step back or forward.
 - **T** lets the camera fly itself, **U** switches between UTC and local
   time, and **H** hides everything but the Earth.
 - **Sound** is on. Browsers hold it back until your first click, tap or key
   press. The Sound button turns it off, and it stays off next time.
+
+The cog at the bottom right has two settings. Both are remembered.
+
+- **Fixed view** holds the Earth and the stars still, which is easier on
+  the eyes at high speed and makes a steadier video. You can still turn the
+  Earth by hand. The sun and moon aren't drawn, because they'd whip past.
+- **Day and night** can be turned off to keep the light as it is at that
+  moment.
 
 ## Set up live
 

@@ -31,13 +31,19 @@
   <div id="note" role="status"></div>
   <div id="say" role="status"></div>
 
-  <div id="menu" role="menu" hidden>
+  <div id="menu" class="menu" role="menu" aria-label="Logs" hidden>
     <button role="menuitemradio" id="m-demo">Made-up day</button>
     <button role="menuitemradio" id="m-file">Open log files&hellip;</button>
     <button role="menuitemradio" id="m-live">Live from your server</button>
     <p id="m-why" hidden></p>
     <p id="m-about">Reads IIS, Apache and Nginx logs. They stay on this PC, and so do the addresses in them. <a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a></p>
     <input type="file" id="file" multiple accept=".log,.txt,.gz,.1,.old" hidden>
+  </div>
+
+  <div id="speeds" class="menu" role="menu" aria-label="Speed" hidden></div>
+  <div id="settings" class="menu" role="menu" aria-label="Settings" hidden>
+    <button role="menuitemcheckbox" id="s-fixed" aria-checked="false">Fixed view<small>Holds the Earth and the stars still. You can still turn it by hand.</small></button>
+    <button role="menuitemcheckbox" id="s-light" aria-checked="true">Day and night<small>The sun moves with the clock. Turn this off to keep the light as it is now.</small></button>
   </div>
 
   <section id="card" hidden aria-live="polite">
@@ -52,12 +58,13 @@
     <button id="play" aria-label="Pause"></button>
     <div id="line"><canvas id="bars"></canvas><div id="names"></div><div id="head"></div></div>
     <div id="keys">
-      <button id="speed" title="How fast the day runs"></button>
+      <button id="speed" aria-haspopup="menu" aria-expanded="false" title="How fast the log plays"></button>
       <button id="logs" aria-haspopup="menu" aria-expanded="false" title="Choose which log to play">Logs</button>
       <a id="about" href="/*ABOUT*/" hidden>About</a>
       <button id="tour" aria-pressed="true" title="Let the camera fly itself">Tour</button>
       <button id="sound" aria-pressed="false" title="Turn sound on or off">Sound</button>
       <button id="clean" title="Hide the controls (H)">Hide</button>
+      <button id="gear" aria-haspopup="menu" aria-expanded="false" aria-label="Settings" title="Settings"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M10.14 4.53L10.37 1.73L13.63 1.73L13.86 4.53L15.97 5.40L18.11 3.59L20.41 5.89L18.60 8.03L19.47 10.14L22.27 10.37L22.27 13.63L19.47 13.86L18.60 15.97L20.41 18.11L18.11 20.41L15.97 18.60L13.86 19.47L13.63 22.27L10.37 22.27L10.14 19.47L8.03 18.60L5.89 20.41L3.59 18.11L5.40 15.97L4.53 13.86L1.73 13.63L1.73 10.37L4.53 10.14L5.40 8.03L3.59 5.89L5.89 3.59L8.03 5.40ZM15.3 12a3.3 3.3 0 1 0-6.6 0a3.3 3.3 0 1 0 6.6 0Z"/></svg></button>
     </div>
   </footer>
 </div>

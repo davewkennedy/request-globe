@@ -130,7 +130,7 @@ export class Arcs {
 
   // what is left when a request breaks on the shield
   sparks(quality) {
-    const K = quality.high ? 18 : 9, pos = [], k = [], idx = [];
+    const K = quality.high ? 14 : 7, pos = [], k = [], idx = [];
     for (let i = 0; i < K; i++) { pos.push(-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0); for (let j = 0; j < 4; j++) k.push(i); const o = i * 4; idx.push(o, o + 1, o + 2, o, o + 2, o + 3); }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('k', new THREE.Float32BufferAttribute(k, 1)); g.setIndex(idx);
@@ -145,10 +145,10 @@ export class Arcs {
         if (iP.z > 0.995 || age < 0.0 || age > life) return;
         vec3 hit = along(iP.z), n = normalize(hit - uServer);
         vec3 t1 = normalize(cross(n, vec3(0.31, 0.9, 0.2))), t2 = cross(n, t1);
-        float an = r1(k) * 6.2831853, sp = (0.03 + 0.16 * r1(k + 9.0) * r1(k + 5.0)), out_ = 0.15 + 0.9 * r1(k + 17.0);
+        float an = r1(k) * 6.2831853, sp = (0.02 + 0.10 * r1(k + 9.0) * r1(k + 5.0)), out_ = 0.15 + 0.9 * r1(k + 17.0);
         vec3 v = (t1 * cos(an) + t2 * sin(an)) * sp + n * sp * out_;
         float drag = (1.0 - exp(-age * 3.2)) / 3.2;
-        vec3 p = hit + v * drag * 1.9 - normalize(hit) * age * age * 0.020;
+        vec3 p = hit + v * drag * 1.9 - normalize(hit) * age * age * 0.012;
         vec3 pv = p + v * 0.035 * exp(-age * 3.2);
         vec4 c = projectionMatrix * viewMatrix * vec4(p, 1.0), c2 = projectionMatrix * viewMatrix * vec4(pv, 1.0);
         vec2 d = (c2.xy / max(c2.w, 1e-4) - c.xy / max(c.w, 1e-4)) * uPx; float L = length(d); d = L > 1e-5 ? d / L : vec2(1.0, 0.0);
@@ -156,7 +156,7 @@ export class Arcs {
         c.xy += (d * position.x * (w + L * 0.6) + vec2(-d.y, d.x) * position.y * w) / uPx * c.w;
         gl_Position = c;
         float f = 1.0 - age / life;
-        vC = mix(iCol, vec3(1.0, 0.8, 0.5), 0.25 * f) * f * f * 5.0;
+        vC = mix(iCol, vec3(1.0, 0.8, 0.5), 0.25 * f) * f * f * 2.8;
       }`, /* glsl */`
       varying vec2 vU; varying vec3 vC; uniform float uDim, uGain;
       void main() { float r = dot(vU, vU); if (r > 1.0) discard; gl_FragColor = vec4(vC * exp(-r * 3.2) * uDim * uGain, 1.0); }`);
@@ -175,7 +175,7 @@ export class Arcs {
         float land = position.z, age = uNow - iP.x - land * iP.y * iP.z;
         if (age < 0.0 || age > 1.3 || (land > 0.5 && iP.z < 0.995)) return;
         vec3 n = land > 0.5 ? iB : iA, e = normalize(cross(vec3(0.0, 1.0, 0.0), n)), m = cross(n, e);
-        float s = land > 0.5 ? 0.045 : 0.022;
+        float s = land > 0.5 ? 0.026 : 0.022;
         vec3 p = n * 1.0035 + (e * position.x + m * position.y) * s;
         gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
         vC = vec4(iCol, age / 1.3);

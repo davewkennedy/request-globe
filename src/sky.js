@@ -122,8 +122,9 @@ export function makeSky(stars, tex, quality) {
   const tmp = new THREE.Vector3(), cd = new THREE.Vector3();
   let seen = 0;
   return {
-    objects: [group, moon, disc, glare], group, moon, disc, glare, starMat,
+    objects: [group, moon, disc, glare], group, moon, disc, glare, starMat, milky,
     update(s, sun, moonDir, camera, aspect, dpr, dt, exposure) {
+      moon.visible = disc.visible = !s.still;            // the light goes round, but the sky behind holds still
       group.rotation.y = -s.gmst * Math.PI / 180;
       group.position.copy(camera.position);
       starMat.uniforms.dpr.value = dpr;
@@ -146,7 +147,7 @@ export function makeSky(stars, tex, quality) {
       camera.getWorldDirection(cd);
       const ahead = cd.dot(sun);
       const edge = Math.max(Math.abs(tmp.x), Math.abs(tmp.y));
-      const want = ahead > 0 ? vis * THREE.MathUtils.smoothstep(1.5 - edge, 0, 0.45) : 0;
+      const want = ahead > 0 && !s.still ? vis * THREE.MathUtils.smoothstep(1.5 - edge, 0, 0.45) : 0;
       seen += (want - seen) * Math.min(1, dt * 14);
       const u = glare.material.uniforms;
       u.at.value.set(tmp.x, tmp.y); u.aspect.value = aspect; u.amt.value = seen;

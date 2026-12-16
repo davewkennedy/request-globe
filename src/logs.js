@@ -3,7 +3,7 @@
 //
 // Log lines are written by strangers. Nothing from one is ever used as HTML:
 // it only reaches the page as plain text (see hud.js).
-import { OK, GONE, PROBE, ATTACK, NEMESIS, buildDay } from './traffic.js';
+import { OK, GONE, PROBE, ATTACK, NEMESIS, buildDay, turnedAway } from './traffic.js';
 import { SERVER } from './traffic.js';
 
 // ---- where an address is -------------------------------------------------
@@ -63,7 +63,9 @@ const BOT = /bot\b|bot\/|crawl|spider|slurp|bingpreview|facebookexternal|feedfet
 const IIS_HOLE = 'CVE-2026-142748';
 const RULES = [
   [/nms_probe_\d/i, NEMESIS, 'nemesis', 'Looks like NemesIIS knocking first, to see how the server answers.', IIS_HOLE],
-  [/nemesiis|HttpContext\.Current|aspnet_webadmin|__ctrl\)/i, NEMESIS, 'nemesis', 'Looks like NemesIIS. It hides program code in the address and tries to make a Windows web server run it.', IIS_HOLE],
+  [/HttpContext\.Current|aspnet_webadmin|__ctrl\)|nemesiis.*[^\w\/.-]|[^\w\/.-].*nemesiis|nemesiis[\w-]*\.(as[phm]x?|php|dll|exe)/i, NEMESIS, 'nemesis', 'Looks like NemesIIS. It hides program code in the address and tries to make a Windows web server run it.', IIS_HOLE],
+  // a page or picture about NemesIIS has the word in its name too, but those get an answer
+  [/nemesiis/i, NEMESIS, 'nemesis', 'Looks like NemesIIS, going by the name in the address.', IIS_HOLE, 400],
   [/Response\.(Write|Headers)|End(\+|%20)Sub|System\.Diagnostics|<%|%3c%25/i, ATTACK, 'holes', 'Trying to slip its own program code into a page, in the hope that the server runs it.'],
   [/eval-stdin\.php/i, ATTACK, 'holes', 'A PHP testing tool that runs whatever it is sent, if it was left on the server.', 'CVE-2017-9841'],
   [/wp-content\/debug\.log/i, ATTACK, 'holes', 'A WordPress caching add-on that leaked login cookies into this file.', 'CVE-2024-44000'],
@@ -206,27 +208,29 @@ export function findWaves(ev, span) {
     let j = i; while (j + 1 < N && (c[j + 1] >= min * 0.4 || (j + 2 < N && c[j + 2] >= min))) j++;
     out.push({ from: i * w, to: (j + 1) * w }); i = j;
   }
-  // NemesIIS comes in small visits that would drown in the rest, so those get marks of their own
+  // NemesIIS comes in small visits that would drown in the rest, so those get
+  // marks of their own, the ones that got an answer first
   let cur = null; const nem = [], apart = Math.max(600, span / 60);
-  for (const e of ev) if (e.kind === NEMESIS) { if (!cur || e.t - cur.to > apart) nem.push(cur = { from: e.t, to: e.t, only: NEMESIS, c: 0 }); cur.to = e.t + 0.001; cur.c++; }
-  out.push(...nem.filter((o) => o.c >= 5).sort((a, b) => b.c - a.c).slice(0, 3));
+  for (const e of ev) if (e.kind === NEMESIS) { if (!cur || e.t - cur.to > apart) nem.push(cur = { from: e.t, to: e.t, only: NEMESIS, c: 0, through: 0 }); cur.to = e.t + 0.001; cur.c++; if (!turnedAway(e)) cur.through++; }
+  out.push(...nem.filter((o) => o.c >= 5 || o.through).sort((a, b) => b.through - a.through || b.c - a.c).slice(0, 12));
   for (const o of out) {
-    const g = {}, ips = new Map(), where = new Map(); let n = 0;
+    const g = {}, ips = new Map(), where = new Map(); let n = 0, red = 0;
     for (const e of ev) {
       if (e.t < o.from || e.t >= o.to || (o.only ? e.kind !== o.only : e.kind < PROBE)) continue;
-      if (!n) o.first = e.t; o.last = e.t; n++;
+      if (!n) o.first = e.t; o.last = e.t; n++; if (e.kind === ATTACK) red++;
       g[e.q.group] = (g[e.q.group] || 0) + 1; ips.set(e.ip, (ips.get(e.ip) || 0) + 1);
       const k = e.city ? (e.city.land || e.city.name) : 'somewhere unknown'; where.set(k, (where.get(k) || 0) + 1);
     }
     const top = [...where].sort((a, b) => b[1] - a[1])[0];
-    o.n = n; o.name = NAMES[Object.entries(g).sort((a, b) => b[1] - a[1])[0][0]] || 'Scan';
+    o.n = n; o.kind = o.only || (red * 2 > n ? ATTACK : PROBE); o.name = NAMES[Object.entries(g).sort((a, b) => b[1] - a[1])[0][0]] || 'Scan';
     o.tag = ips.size === 1 ? `One address in ${the(top[0])} tried it all.` : `${ips.size.toLocaleString('en-US')} addresses, ${top[1] / n > 0.5 ? 'mostly in' : 'the most in'} ${the(top[0])}.`;
     o.most = top[1] / n > 0.5 ? top[0] : '';
     o.from = Math.max(0, o.first - 5); o.to = Math.max(o.last + 10, o.from + span / 150);     // long enough to read
   }
-  // keep the biggest, and only as many names as fit on the line
-  const keep = [];
-  for (const o of out.sort((a, b) => (b.only ? 1e9 : 0) + b.n - (a.only ? 1e9 : 0) - a.n)) if ((o.only || o.n >= Math.max(25, all * 0.01)) && keep.length < 8 && keep.every((k) => Math.abs((k.from + k.to) - (o.from + o.to)) / 2 > span * 0.085)) keep.push(o);
-  for (const o of keep) o.label = o.most && keep.some((k) => k !== o && k.name === o.name) ? `${o.name}, ${o.most}` : o.name;
+  // of the rest, keep the biggest, and only as many as could fit on the line
+  const rest = [];
+  for (const o of out.filter((x) => !x.only).sort((a, b) => b.n - a.n)) if (o.n >= Math.max(25, all * 0.01) && rest.length < 8 && rest.every((k) => Math.abs((k.from + k.to) - (o.from + o.to)) / 2 > span * 0.085)) rest.push(o);
+  const keep = [...out.filter((x) => x.only), ...rest];
+  for (const o of keep) { const name = o.only ? 'NemesIIS' : o.name; o.label = o.most && keep.some((k) => k !== o && k.name === o.name) ? `${name}, ${o.most}` : name; }
   return keep.sort((a, b) => a.from - b.from);
 }

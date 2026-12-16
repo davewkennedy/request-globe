@@ -11,7 +11,8 @@ const num = (n) => n.toLocaleString('en-US');
 const make = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 const ICON = { pause: '<svg viewBox="0 0 16 16"><path d="M3 2h3.6v12H3zM9.4 2H13v12H9.4z"/></svg>', play: '<svg viewBox="0 0 16 16"><path d="M4 1.6 14 8 4 14.4z"/></svg>' };
 const r1 = (x) => (x >= 10 ? Math.round(x) : Math.round(x * 10) / 10);
-const speedName = (s) => (s === 'live' ? 'Live' : s === 1 ? 'Real time' : s < 60 ? `${r1(s)} sec/s` : s < 3600 ? `${r1(s / 60)} min/s` : `${r1(s / 3600)} hr/s`);
+const speedName = (s) => (s === 'live' ? 'Live' : s === 1 ? 'Real time' : s < 60 ? `${r1(s)} sec/s` : s < 3600 ? `${r1(s / 60)} min/s` : s === 3600 ? '1 hr/s' : `${r1(s / 3600)} hrs/s`);
+export const SPEEDS = [1, 10, 120, 300, 900, 3600, 3 * 3600, 5 * 3600];        // seconds of log per second
 const ago = (s) => (s < 90 ? `${Math.max(1, Math.round(s))} sec` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} hours`);
 const zoned = (timeZone) => ({
   time: new Intl.DateTimeFormat('en-US', timeZone ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone } : { hour: 'numeric', minute: '2-digit' }),
@@ -20,20 +21,20 @@ const zoned = (timeZone) => ({
 });
 const ZONES = { utc: zoned('UTC'), local: zoned(undefined) };
 // how far apart the marks under the timeline can be, in seconds
-const STEPS = [60, 300, 900, 1800, 3600, 10800, 21600, 43200, 86400, 2 * 86400, 7 * 86400, 14 * 86400, 30 * 86400, 91 * 86400, 365 * 86400];
+const STEPS = [60, 300, 900, 1800, 3600, 10800, 21600, 43200], DAY = 86400, DAYS = [1, 2, 7, 14, 30, 91, 182, 365];
 
 export class Hud {
   constructor(day, server, act) {
     this.act = act; this.server = server;
     this.feedQ = []; this.feedAt = 0; this.wave = null; this.last = {};
+    this.on = KINDS.map(() => true);       // which kinds are showing
     for (const [i, k] of KINDS.entries()) {
       const b = make('button'); b.dataset.k = i; b.setAttribute('aria-pressed', 'true'); b.style.setProperty('--c', k.css); b.title = k.tip;
       b.append(make('i'), make('span', k.label), make('span', '0', 'n')); $('tally').append(b);
     }
     this.nums = [...document.querySelectorAll('#tally .n')];
-    $('tally').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); act.show(+b.dataset.k, on); });
+    $('tally').addEventListener('click', (e) => { const b = e.target.closest('button'); if (!b) return; const on = b.getAttribute('aria-pressed') !== 'true'; b.setAttribute('aria-pressed', on); this.on[+b.dataset.k] = on; act.show(+b.dataset.k, on); this.resize(); });
     $('play').onclick = () => act.toggle();
-    $('speed').onclick = () => act.speed();
     $('tour').onclick = () => act.tour();
     $('sound').onclick = () => act.sound();
     $('clean').onclick = () => this.clean(true);
@@ -42,13 +43,30 @@ export class Hud {
     let z = 'utc'; try { z = localStorage.getItem('globe-zone') || z; } catch { /* no storage: UTC it is */ }
     this.setZone(z);
     $('zone').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) this.setZone(b.dataset.z); });
-    const menu = (on) => { $('menu').hidden = !on; $('logs').setAttribute('aria-expanded', on); };
-    $('logs').onclick = () => menu($('menu').hidden);
-    $('m-demo').onclick = () => { menu(false); act.demo(); };
-    $('m-live').onclick = () => { menu(false); act.live(); };
+    // three small menus, each above its own button
+    const menus = [['logs', 'menu'], ['speed', 'speeds'], ['gear', 'settings']].map(([b, m]) => [$(b), $(m)]);
+    const place = () => {
+      for (const [b, m] of menus) {
+        if (m.hidden) continue;
+        const r = b.getBoundingClientRect(), w = m.offsetWidth;
+        m.style.left = `${clamp(r.left + r.width / 2 - w / 2, 10, innerWidth - w - 10)}px`; m.style.bottom = `${innerHeight - r.top + 8}px`;
+      }
+    };
+    const menu = (name) => {                 // opens that one, or closes it, and closes the others
+      for (const [b, m] of menus) { m.hidden = m.id !== name || !m.hidden; b.setAttribute('aria-expanded', !m.hidden); }
+      place();
+    };
+    menu.open = () => menus.some(([, m]) => !m.hidden);
+    for (const [b, m] of menus) b.onclick = () => menu(m.id);
+    addEventListener('resize', place);
+    $('m-demo').onclick = () => { menu(); act.demo(); };
+    $('m-live').onclick = () => { menu(); act.live(); };
+    for (const s of ['live', ...SPEEDS]) { const b = make('button', speedName(s)); b.setAttribute('role', 'menuitemradio'); b.dataset.s = s; b.onclick = () => { menu(); act.speed(s); }; $('speeds').append(b); }
+    $('s-fixed').onclick = () => act.fixed();
+    $('s-light').onclick = () => act.light();
     $('m-file').onclick = () => $('file').click();
-    $('file').onchange = (e) => { menu(false); if (e.target.files.length) act.files([...e.target.files]); e.target.value = ''; };
-    addEventListener('pointerdown', (e) => { if (!$('menu').hidden && !e.target.closest('#menu, #logs')) menu(false); }, true);
+    $('file').onchange = (e) => { menu(); if (e.target.files.length) act.files([...e.target.files]); e.target.value = ''; };
+    addEventListener('pointerdown', (e) => { if (menu.open() && !e.target.closest('.menu, #logs, #speed, #gear')) menu(); }, true);
     $('logs').hidden = WEB; $('about').hidden = !WEB;       // a page on the web only plays the made-up day
     if (!WEB) this.drops(act);
 
@@ -67,7 +85,7 @@ export class Hud {
     line.addEventListener('pointerdown', (e) => { if (e.target.closest('#names button')) return; drag = true; line.setPointerCapture(e.pointerId); act.seek(at(e)); });
     line.addEventListener('pointermove', (e) => { if (drag) act.seek(at(e)); });
     for (const n of ['pointerup', 'pointercancel']) line.addEventListener(n, () => { drag = false; });
-    $('names').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) { const w = this.day.waves[+b.dataset.w]; act.seek(Math.max(0, w.from - Math.min(10, (w.to - w.from) * 0.05))); } });
+    $('names').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) act.jump(this.day.waves[+b.dataset.w]); });
     addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.target.closest && e.target.closest('button') && (e.key === ' ' || e.key === 'Enter')) return;
@@ -75,7 +93,7 @@ export class Hud {
       else if (e.key === 'h' || e.key === 'H') this.clean(!document.body.classList.contains('clean'));
       else if (e.key === 't' || e.key === 'T') act.tour();
       else if (e.key === 'u' || e.key === 'U') this.setZone(this.zone === 'utc' ? 'local' : 'utc');
-      else if (e.key === 'Escape') { if (!$('menu').hidden) menu(false); else { act.close(); this.clean(false); } }
+      else if (e.key === 'Escape') { if (menu.open()) menu(); else { act.close(); this.clean(false); } }
       else if (e.key === 'ArrowRight') act.nudge(1 / 144);
       else if (e.key === 'ArrowLeft') act.nudge(-1 / 144);
     });
@@ -118,14 +136,24 @@ export class Hud {
     c.width = w * d; c.height = h * d;
     const g = c.getContext('2d'); g.scale(d, d);
     const { hist, bins, span, t0 } = this.day, n = Math.min(bins, Math.floor(w / 3)), bw = w / n;
-    const K = KINDS.length, base = h - 14;                         // dates and times go under this
-    const step = STEPS.find((s) => s / span * w > 64) || STEPS[STEPS.length - 1], timeZone = this.zone === 'utc' ? 'UTC' : undefined;
-    const name = new Intl.DateTimeFormat('en-US', step >= 86400 ? { month: 'short', day: 'numeric', timeZone } : timeZone ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone } : step >= 3600 ? { hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
+    const K = KINDS.length, base = h - 28;                         // hours go under this, and dates under those
+    const step = STEPS.find((s) => s / span * w > 64), timeZone = this.zone === 'utc' ? 'UTC' : undefined;
+    const name = new Intl.DateTimeFormat('en-US', timeZone ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone } : step >= 3600 ? { hour: 'numeric' } : { hour: 'numeric', minute: '2-digit' });
+    const every = DAYS.find((n) => n * DAY / span * w > 50) || DAYS[DAYS.length - 1];
+    const date = new Intl.DateTimeFormat('en-US', every < 30 ? { month: 'short', day: 'numeric', timeZone } : { month: 'short', year: 'numeric', timeZone });
     const east = timeZone ? 0 : -new Date(t0).getTimezoneOffset() * 60, from = t0 / 1000;
     g.font = '10.5px B612, sans-serif'; g.textAlign = 'center'; g.fillStyle = 'rgba(205, 219, 236, .62)';
-    for (let t = Math.ceil((from + east) / step) * step - east; t < from + span; t += step) {
+    if (step) for (let t = Math.ceil((from + east) / step) * step - east; t < from + span; t += step) {
       const x = (t - from) / span * w; g.fillRect(x, base, 1, 3);
-      if (x > 20 && x < w - 20) g.fillText(name.format(t * 1000), x, h - 1);
+      if (x > 20 && x < w - 20) g.fillText(name.format(t * 1000), x, base + 12);
+    }
+    g.font = '12px B612, sans-serif';
+    for (let d = Math.floor((from + east) / DAY); d * DAY - east < from + span; d++) {
+      const a = (d * DAY - east - from) / span * w, z = a + DAY / span * w, l = Math.max(0, a), r = Math.min(w, z);
+      if (d % every) continue;
+      if (a > 0) { g.fillStyle = 'rgba(205, 219, 236, .30)'; g.fillRect(a, base, 1, step ? 28 : 5); }        // midnight
+      if (every === 1 && r - l < 44) continue;                                                             // only a sliver of that day
+      g.fillStyle = 'rgba(225, 234, 245, .88)'; g.fillText(date.format((d + 0.5) * DAY * 1000 - east * 1000), clamp((l + r) / 2, 22, w - 22), step ? h - 2 : base + 16);
     }
     // night at the server, from the same sun that lights the globe
     if (span < 12 * 86400) {
@@ -138,7 +166,7 @@ export class Hud {
     let top = 1; const rows = [];
     for (let i = 0; i < n; i++) {
       const a = Math.floor(i * bins / n), b = Math.max(a + 1, Math.floor((i + 1) * bins / n));
-      const v = KINDS.map((_, k) => { let s = 0; for (let j = a; j < b; j++) s += hist[k][j]; return s; });
+      const v = KINDS.map((_, k) => { let s = 0; if (this.on[k]) for (let j = a; j < b; j++) s += hist[k][j]; return s; });
       v.sum = v.reduce((p, q) => p + q, 0); rows.push(v); top = Math.max(top, v.sum);
     }
     rows.forEach((v, i) => {
@@ -148,21 +176,29 @@ export class Hud {
     });
     g.globalAlpha = 1;
     this.lineW = w;
-    // where two names would overlap, keep the bigger wave's
-    const kept = [], waves = this.day.waves;
-    for (const i of waves.map((_, j) => j).sort((a, b) => (waves[b].n || 0) - (waves[a].n || 0))) {
-      const b = this.names[i]; b.style.visibility = ''; const r = b.getBoundingClientRect();
-      if (!r.width) continue;
+    // Names of what's showing. Where two would overlap, NemesIIS wins, then
+    // the bigger wave. With only NemesIIS showing, the place says enough.
+    const kept = [], waves = this.day.waves, rank = (w) => (w.only ? 1e9 : 0) + (w.through ? 1e8 : 0) + (w.n || 0);
+    const alone = this.on.filter(Boolean).length === 1;
+    for (const i of waves.map((_, j) => j).sort((a, b) => rank(waves[b]) - rank(waves[a]))) {
+      const b = this.names[i], o = waves[i]; b.style.visibility = this.seen(o) ? '' : 'hidden';
+      b.textContent = alone && o.only && o.most ? o.most : o.label || o.name;
+      const r = b.getBoundingClientRect();
+      if (!r.width || !this.seen(o)) continue;
       if (kept.some((k) => r.left < k.right + 4 && r.right > k.left - 4)) b.style.visibility = 'hidden'; else kept.push(r);
     }
   }
 
+  seen(w) { return this.on[w.kind]; }
   set(id, v) { if (this.last[id] !== v) { this.last[id] = v; $(id).textContent = v; } }
-  state({ playing, speed, tour, sound }) {
+  state({ playing, speed, tour, sound, fixed, light }) {
     $('play').innerHTML = playing ? ICON.pause : ICON.play; $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
     $('speed').textContent = speedName(speed); $('speed').classList.toggle('live', speed === 'live');
+    for (const b of $('speeds').children) { b.setAttribute('aria-checked', b.dataset.s === String(speed)); b.hidden = b.dataset.s === 'live' && this.src !== 'live'; }
+    $('s-fixed').setAttribute('aria-checked', fixed); $('s-light').setAttribute('aria-checked', light);
     this.live = speed === 'live'; this.playing = playing; this.subAt = 0;
     $('tour').setAttribute('aria-pressed', tour); $('sound').setAttribute('aria-pressed', sound);
+    if (this.lineW && this.lineW !== $('bars').clientWidth) this.resize();       // a longer speed name nudges the line
   }
 
   tick(t, idx, realNow) {
@@ -178,17 +214,20 @@ export class Hud {
         : `Your server ${ago(this.act.behind())} ago${this.playing ? ', catching up to live' : ''}.`);
     }
 
-    const on = day.waves.filter((x) => t > x.from && t < x.to), w = on.find((x) => x.only) || on[0] || null;
+    const on = day.waves.filter((x) => t > x.from && t < x.to && this.seen(x));
+    let w = on.find((x) => x.only) || on[0] || null;
+    if (!w && this.wave && realNow < this.holdTo && this.seen(this.wave)) w = this.wave;       // at high speed, leave it up long enough to read
     if (w !== this.wave) {
       this.wave = w; const n = $('note');
       n.classList.toggle('on', !!w);
       this.names.forEach((b, i) => b.classList.toggle('on', day.waves[i] === w));
-      if (w) { n.replaceChildren(make('b', w.name), make('span', w.tag), make('em')); this.waveFrom = null; this.noteAt = 0; }
+      if (w) { n.replaceChildren(make('b', w.name), make('span', w.tag), make('em')); this.waveFrom = null; this.noteAt = 0; this.holdTo = realNow + 2500; }
     }
     if (w && realNow > (this.noteAt || 0)) {
       this.noteAt = realNow + 200;
-      if (this.waveFrom === null || idx < this.waveFrom) { this.waveFrom = this.act.indexAt(w.from); this.tries = this.through = 0; }
-      for (; this.waveFrom < idx; this.waveFrom++) { const e = day.ev[this.waveFrom]; if (w.only ? e.kind === w.only : e.kind >= PROBE) { this.tries++; if (!turnedAway(e)) this.through++; } }
+      const upTo = Math.min(idx, this.act.indexAt(w.to));
+      if (this.waveFrom === null || upTo < this.waveFrom) { this.waveFrom = this.act.indexAt(w.from); this.tries = this.through = 0; }
+      for (; this.waveFrom < upTo; this.waveFrom++) { const e = day.ev[this.waveFrom]; if (w.only ? e.kind === w.only : e.kind >= PROBE) { this.tries++; if (!turnedAway(e)) this.through++; } }
       const n = this.tries, through = this.through;
       $('note').children[2].textContent = n > 0 ? `${num(n)} ${n === 1 ? 'try' : 'tries'}, ${through ? num(through) : 'none'} got a page back` : '';
     }

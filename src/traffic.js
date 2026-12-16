@@ -154,7 +154,7 @@ export function makeDay(seed = 20261221) {
 
   ev.sort((a, b) => a.t - b.t);
   return buildDay(ev, { t0: DAY0, span: DAY, real: false, label: 'A made-up day at one small web server',
-    waves: WAVES.map((w) => ({ name: w.name, tag: w.tag, from: w.at * 3600 - 20, to: (w.at + w.len) * 3600, n: w.n, only: w.kind === NEMESIS ? NEMESIS : 0 })) });
+    waves: WAVES.map((w) => ({ name: w.name, tag: w.tag, from: w.at * 3600 - 20, to: (w.at + w.len) * 3600, n: w.n, kind: w.kind, only: w.kind === NEMESIS ? NEMESIS : 0 })) });
 }
 
 // Did it stop at the shield? A redirect (often just "use https") gives a

@@ -1,10 +1,10 @@
-// The shield: about a thousand hexagonal panels over the server. Each hit
+// The shield: hundreds of hexagonal panels over the server. Each hit
 // lights the panels near it and sends a ripple across the rest. (It stands
 // for something dull and true: the server has no such file, so it says 404.)
 import * as THREE from 'three';
 import { dir } from './geo.js';
 
-export const SHIELD_R = 0.105;
+export const SHIELD_R = 0.0525;
 
 function panels(detail) {
   // Corners of a finely divided 20-sided ball become panel centers, and the
@@ -26,7 +26,7 @@ function panels(detail) {
 
 export function makeShield(server, quality) {
   const S = dir(server.lat, server.lon);
-  const { verts, around } = panels(quality.high ? 10 : 8);
+  const { verts, around } = panels(quality.high ? 7 : 6);
   const pos = [], cell = [], edge = [];
   const u = new THREE.Vector3(), v = new THREE.Vector3(), d = new THREE.Vector3();
   verts.forEach((c, i) => {
@@ -78,7 +78,7 @@ export function makeShield(server, quality) {
       }`,
     fragmentShader: /* glsl */`
       varying float vE, vSeed, vH, vUpDot; varying vec3 vN, vW; flat varying vec4 vHeat;
-      uniform float uNow, uGain, uLoad;
+      uniform float uNow, uGain, uLoad, uR;
       void main() {
         if (vH < -0.0005) discard;
         vec3 V = normalize(cameraPosition - vW);
@@ -93,7 +93,7 @@ export function makeShield(server, quality) {
         float far = mix(1.0, 0.42, smoothstep(0.9, 3.0, distance(cameraPosition, vW)));
         vec3 c = ice * far * (line * (0.050 + 0.16 * fr + 0.085 * sweep) + (0.010 + 0.16 * fr) * twinkle * (0.45 + 0.55 * inner) + 0.012 * sweep);
         c += mix(ice, vec3(1.0, 0.25, 0.12), 0.75) * uLoad * (0.025 + 0.08 * line + 0.10 * fr);
-        c += ice * exp(-vH * 260.0) * 0.55;                       // where it meets the ground
+        c += ice * exp(-vH / uR * 27.0) * 0.55;                       // where it meets the ground
         c += vHeat.rgb * (0.38 + 1.35 * line + 0.55 * inner) * (0.8 + 0.4 * vSeed);
         float front = dot(V, vN) > 0.0 ? 1.0 : 0.45;
         gl_FragColor = vec4(c * uGain * front * vHeat.a, 1.0);
@@ -130,7 +130,7 @@ export function makeShield(server, quality) {
     uniforms: { ...uniforms, uE: { value: e }, uN: { value: n } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
     vertexShader: /* glsl */`
       uniform vec3 uS, uE, uN; varying vec2 u;
-      void main() { u = position.xy; vec3 p = normalize(uS + (uE * u.x + uN * u.y) * 0.040) * 1.0028; gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
+      void main() { u = position.xy; vec3 p = normalize(uS + (uE * u.x + uN * u.y) * 0.020) * 1.0028; gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
     fragmentShader: /* glsl */`
       varying vec2 u; uniform float uPulse, uGain, uNow, uUp;
       void main() {

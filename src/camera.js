@@ -66,6 +66,7 @@ export class Rig {
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('wheel', (e) => { e.preventDefault(); this.grab(); this.lastTouch = performance.now(); this.zoom(Math.exp(clamp(e.deltaY, -120, 120) * 0.0016)); }, { passive: false });
   }
+  stay() { this.fly = null; this.want = { ...this.now }; this.vel.lon = this.vel.lat = 0; }
   grab() {
     if (this.fly) { this.want = { ...this.now }; this.fly = null; }
     if (this.onGrab) this.onGrab();

@@ -165,7 +165,7 @@ export function makeEarth(tex, quality) {
 
         // light thrown on the ground by hits on the shield
         float sd = distance(N0, uServer);
-        col += uFlash.rgb * uFlash.a * exp(-sd * sd * 60.0) * (0.02 + alb * 1.5 + ca * 0.22 * (0.25 + 1.1 * fine) * (0.4 + dens));
+        col += uFlash.rgb * uFlash.a * exp(-sd * sd * 160.0) * (0.02 + alb * 1.5 + ca * 0.22 * (0.25 + 1.1 * fine) * (0.4 + dens));
 
         // and the air between here and the camera
         float b = dot(ro, rd), dd2 = b * b - dot(ro, ro) + RTOP * RTOP;
