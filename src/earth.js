@@ -16,14 +16,14 @@ float fbm(vec3 p) { float a = 0.5, s = 0.0; for (int i = 0; i < OCT; i++) { s +=
 
 // Light from the ground, and the clouds over it, toward V, before the air gets
 // in the way. P is the spot on the ground and C the spot in the cloud deck.
+// Without CLOUDS it's the ground alone, for the map.
 const GROUND = /* glsl */`
-uniform sampler2D uDay, uNight, uCloud, uNormal, uWater, uDayIn, uNightIn;
-uniform float uDrift, uNightGain;
+uniform sampler2D uDay, uNight, uNormal, uWater, uDayIn, uNightIn;
+uniform float uNightGain;
 uniform vec3 uMoon, uServer;
 uniform vec4 uFlash;
 ${ATMO_GLSL}
 ${NOISE}
-const float RC = 1.0 + STRETCH * 9.0 * KM;            // how high the clouds are
 vec2 llUV(vec3 n) {
   float a = atan(-n.z, n.x) / (2.0 * PI);
   float b = fract(a + 1.0);
@@ -31,10 +31,14 @@ vec2 llUV(vec3 n) {
   float u = fwidth(a) < fwidth(b) + 1e-4 ? a : b;
   return vec2(u + 0.5, asin(clamp(n.y, -1.0, 1.0)) / PI + 0.5);
 }
+#ifdef CLOUDS
+uniform sampler2D uCloud; uniform float uDrift;
+const float RC = 1.0 + STRETCH * 9.0 * KM;            // how high the clouds are
 vec3 spinY(vec3 v, float a) { float c = cos(a), s = sin(a); return vec3(c * v.x + s * v.z, v.y, -s * v.x + c * v.z); }
 float cloudAt(vec3 n, float bias) {
   return texture(uCloud, llUV(spinY(n, uDrift)), bias).r;
 }
+#endif
 vec3 ground(vec3 P, vec3 C, vec3 V) {
   vec3 N0 = normalize(P);
   vec2 uv = llUV(N0);
@@ -71,19 +75,21 @@ vec3 ground(vec3 P, vec3 C, vec3 V) {
   float lit = max(0.0, dot(N, uSun)) * smoothstep(-0.02, 0.05, mu);
   vec3 amb = vec3(0.30, 0.50, 1.0) * 0.075 * smoothstep(-0.16, 0.45, mu);
 
-  // clouds
-  float dens = cloudAt(C, 0.0);
+  float dens = 0.0, fine = 0.5, ca = 0.0, sh = 1.0;
+#ifdef CLOUDS
+  dens = cloudAt(C, 0.0);
   vec3 cw = spinY(C, uDrift);
   float nearC = smoothstep(0.006, 0.0006, px);
   float det = fbm(cw * 60.0 + fbm(cw * 23.0) * 2.0);
-  float fine = nearC > 0.0 ? fbm(cw * 420.0 + det * 2.0) : 0.5;
+  if (nearC > 0.0) fine = fbm(cw * 420.0 + det * 2.0);
   dens = clamp(dens + (det - 0.48) * 0.34 * smoothstep(0.04, 0.4, dens) * (1.0 - 0.5 * dens) + (fine - 0.48) * 0.42 * nearC * smoothstep(0.05, 0.35, dens) * (1.0 - 0.6 * dens), 0.0, 1.0);
-  float ca = 1.0 - exp(-dens * dens * 3.6 - dens * 0.35);   // thin cloud lets the ground through
+  ca = 1.0 - exp(-dens * dens * 3.6 - dens * 0.35);   // thin cloud lets the ground through
 
   // shadow of the clouds on the ground, along the sun's direction
   float slant = (RC - 1.0) / max(mu, 0.10);
   vec3 Sh = normalize(P + uSun * slant);
-  float sh = 1.0 - 0.72 * smoothstep(0.10, 0.85, cloudAt(Sh, 1.2)) * smoothstep(-0.02, 0.1, mu);
+  sh = 1.0 - 0.72 * smoothstep(0.10, 0.85, cloudAt(Sh, 1.2)) * smoothstep(-0.02, 0.1, mu);
+#endif
 
   // ground
   vec3 alb = day * 1.12;
@@ -117,6 +123,7 @@ vec3 ground(vec3 P, vec3 C, vec3 V) {
   float moonl = max(0.0, dot(N0, uMoon));
   col += (alb * 0.5 + vec3(0.0006, 0.0012, 0.0024)) * (0.022 + 0.17 * moonl) * vec3(0.55, 0.75, 1.15) * dark * uNightGain;
 
+#ifdef CLOUDS
   // cloud light: sun through the air, self shadow, and a soft top
   float muc = dot(C, uSun);
   vec3 Tc = toSun(RC, muc);
@@ -132,7 +139,8 @@ vec3 ground(vec3 P, vec3 C, vec3 V) {
   float bolt = step(0.9985, h31(cell + tick * 0.37)) * h31(cell * 1.7 + tick);
   vec3 mid = fract(cw * 34.0) - 0.5; bolt *= 1.7 * exp(-dot(mid, mid) * 24.0);      // a glow, not a square
   cc += vec3(0.75, 0.82, 1.0) * bolt * smoothstep(0.55, 0.95, dens) * darkc * smoothstep(0.62, 0.35, abs(C.y)) * 0.55 * (0.4 + fine);
-  col = mix(col, cc, ca * CLOUDS);
+  col = mix(col, cc, ca * 0.97);
+#endif
 
   // light thrown on the ground by hits on the shield
   float sd = distance(N0, uServer);
@@ -158,7 +166,7 @@ export function makeEarth(tex, quality) {
   };
   const mat = new THREE.ShaderMaterial({
     uniforms,
-    defines: { OCT: quality.high ? 5 : 3, STEPS: quality.high ? 14 : 8, GLINT: '1.0', CLOUDS: '0.97' },
+    defines: { OCT: quality.high ? 5 : 3, STEPS: quality.high ? 14 : 8, GLINT: '1.0', CLOUDS: 1 },
     vertexShader: /* glsl */`
       varying vec3 vP;
       void main() { vP = position; gl_Position = projectionMatrix * viewMatrix * vec4(position, 1.0); }`,
@@ -216,11 +224,11 @@ export function makeEarth(tex, quality) {
     }));
   air.renderOrder = 1;
 
-  // The same ground, laid out flat and seen from straight above
+  // The same ground, laid out flat and seen from straight above, under a clear sky
   const { uSun, ...shared } = uniforms;
   const sheet = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
     uniforms: { ...shared, uSunAt: uSun, uAll: { value: 0 }, uView: flatU.uView, uEdge: flatU.uEdge, uLon: flatU.uLon },
-    defines: { OWN_SUN: 1, OCT: quality.high ? 5 : 3, STEPS: quality.high ? 8 : 5, GLINT: '0.45', CLOUDS: '0.74' },       // on a map you want to see the land
+    defines: { OWN_SUN: 1, OCT: quality.high ? 5 : 3, STEPS: quality.high ? 8 : 5, GLINT: '0.45' },
     depthTest: false, depthWrite: false,
     vertexShader: /* glsl */`
       varying vec2 vM; uniform vec4 uView; uniform vec2 uEdge;

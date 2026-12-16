@@ -103,10 +103,10 @@ something. It doesn't mean anyone got in.
 
 The cog at the bottom right has three settings. They're all remembered.
 
-- **Flat Earth** swaps the globe for a map of the whole world. Drag to move
-  it, and zoom with the wheel or a pinch. The map goes on forever to the
-  sides. Fixed view, the tour and "Ride along" are for the globe, so they
-  wait until you switch back.
+- **Flat Earth** swaps the globe for a map of the whole world, without
+  clouds. Drag to move it, and zoom with the wheel or a pinch. The map goes
+  on forever to the sides. Fixed view, the tour and "Ride along" are for the
+  globe, so they wait until you switch back.
 - **Fixed view** holds the Earth and the stars still, which is easier on
   the eyes at high speed and makes a steadier video. You can still turn the
   Earth by hand. The sun and moon aren't drawn, because they'd whip past.
@@ -139,7 +139,8 @@ don't end up in a repository by accident.
 The sun, moon and stars are where they would be at the time on the clock,
 so day and night fall in the right places. The clouds are a real satellite
 photo from 24 September 2023, patched with another where the sun glared off
-the sea. The northern lights and the lightning are made up.
+the sea, and thinned out so more of the Earth shows. The northern lights and
+the lightning are made up.
 
 The arcs show where a request came from, not the route it took. The flat
 map is a Mercator map, so land near the poles looks much bigger than it is.
