@@ -6,7 +6,7 @@ import { RAD, clamp, mix, smooth, dir } from './geo.js';
 
 const TAU = Math.PI * 2;
 const merc = (lat) => Math.asinh(Math.tan(lat * RAD));
-const TOP = merc(80), BOTTOM = merc(-62), CLOSEST = 16;
+const TOP = merc(80), BOTTOM = merc(-62), CLOSEST = 16, TALL = 1.45;
 const around = (x) => x - TAU * Math.floor(x / TAU + 0.5);                 // the same spot, at most half a world away
 
 // The shield stands up from the map, seen from 35 degrees above the ground
@@ -71,30 +71,42 @@ export class FlatMap {
   setSize(w, h) {
     const zoom = this.want ? this.full / this.want.u : 1;
     this.w = w; this.h = h; this.full = Math.max(TAU / w, 3 / h);          // the whole way around, or as much as a wide window needs
-    if (!this.want) this.home(); else { this.want.u = this.full / zoom; this.keep(this.want); }
+    // On a tall screen the whole world is only a thin strip, so start closer:
+    // enough to fill the space between the controls, with Europe and Japan still in
+    const over = 100, under = w <= 640 ? clamp(h * 0.375, 255, 315) : 240, H = (TOP - BOTTOM) / this.full;
+    this.start = H < h ? clamp((h - over - under) / H, 1, TALL) : 1;
+    const spare = Math.max(0, h - H * this.start), up = Math.min(spare, under - over) / 2;
+    this.above = spare / 2 - up; this.below = spare / 2 + up;              // what that leaves empty above and below the map, in pixels
+    if (!this.want || this.fresh) this.home(); else { this.want.u = this.full / zoom; this.keep(this.want); }
     this.now = { ...this.want };
   }
-  home() { this.want = this.keep({ x: 0, y: merc(78) - this.h * this.full / 2, u: this.full }); this.vel.x = this.vel.y = 0; }
-  get() { return [this.want.x, this.want.y, this.full / this.want.u]; }
-  set([x, y, zoom]) { this.want = this.keep({ x, y, u: this.full / zoom }); this.now = { ...this.want }; }
-  // stay on the map: no closer than its detail, no farther than the whole world
+  home() { this.want = this.keep({ x: 0, y: merc(78) - this.h * this.full / 2, u: this.full / this.start }); this.vel.x = this.vel.y = 0; this.fresh = true; }
+  // to remember it by: a zoom of 0 means nobody has moved it
+  get() { return this.fresh ? [0, 0, 0] : [this.want.x, this.want.y, this.full / this.want.u]; }
+  set([x, y, zoom]) {
+    this.home();
+    if (zoom > 1.001 || (zoom && (this.start === 1 || Math.abs(x) > 0.001))) { this.want = this.keep({ x, y, u: zoom > 1.001 ? this.full / zoom : this.want.u }); this.fresh = false; }
+    this.now = { ...this.want };
+  }
+  // Stay on the map: no closer than its detail, no farther than the whole world,
+  // and no more empty space above and below than at the start. A map smaller
+  // than at the start goes in the middle of where that was.
   keep(s) {
     s.u = clamp(s.u, this.full / CLOSEST, this.full);
-    const half = this.h * s.u / 2; s.y = 2 * half > TOP - BOTTOM ? (TOP + BOTTOM) / 2 : clamp(s.y, BOTTOM + half, TOP - half);
+    const H = (TOP - BOTTOM) / s.u, room = this.h - this.above - this.below, top = this.h / 2 - (TOP - s.y) / s.u;       // its height and its top edge, in pixels
+    s.y = TOP - (this.h / 2 - (H <= room ? this.above + (room - H) / 2 : clamp(top, this.h - this.below - H, this.above))) * s.u;
     return s;
   }
-  // on a tall screen the map is a band, a bit above the middle to clear the controls
-  lift(u) { const spare = this.h - (TOP - BOTTOM) / u; return spare > 0 ? Math.min(spare / 2, this.h * 0.08) : 0; }
 
   drag(dx, dy) {
-    const w = this.want; w.x -= dx * w.u; w.y += dy * w.u; this.keep(w); this.rest = 0;
+    const w = this.want; w.x -= dx * w.u; w.y += dy * w.u; this.keep(w); this.rest = 0; this.fresh = false;
     this.vel.x = mix(this.vel.x, -dx * w.u * 60, 0.4); this.vel.y = mix(this.vel.y, dy * w.u * 60, 0.4);
   }
   // what's under the pointer stays under it
   zoom(f, px, py) {
-    const w = this.want, ax = px - this.w / 2, ay = this.h / 2 - this.lift(w.u) - py, X = w.x + ax * w.u, Y = w.y + ay * w.u;
-    w.u = clamp(w.u * f, this.full / CLOSEST, this.full); w.x = X - ax * w.u; w.y = Y - (this.h / 2 - this.lift(w.u) - py) * w.u;
-    this.keep(w); this.vel.x = this.vel.y = 0;
+    const w = this.want, ax = px - this.w / 2, ay = this.h / 2 - py, X = w.x + ax * w.u, Y = w.y + ay * w.u;
+    w.u = clamp(w.u * f, this.full / CLOSEST, this.full); w.x = X - ax * w.u; w.y = Y - ay * w.u;
+    this.keep(w); this.vel.x = this.vel.y = 0; this.fresh = false;
   }
 
   update(dt) {
@@ -103,11 +115,11 @@ export class FlatMap {
     else { w.x += v.x * dt; w.y += v.y * dt; this.keep(w); const k = Math.exp(-dt * 4.5); v.x *= k; v.y *= k; }
     const a = this.held ? 1 : 1 - Math.exp(-dt * 14); for (const j of ['x', 'y', 'u']) n[j] = mix(n[j], w[j], a);
     const lap = n.x - around(n.x); n.x -= lap; w.x -= lap;
-    const hw = this.w * n.u / 2, hh = this.h * n.u / 2, cy = n.y - this.lift(n.u) * n.u, z = this.full / n.u;
-    flatU.uView.value.set(n.x, cy, hw, hh);
+    const hw = this.w * n.u / 2, hh = this.h * n.u / 2, z = this.full / n.u;
+    flatU.uView.value.set(n.x, n.y, hw, hh);
     // line widths are worked out from distance, so stand in for one
     const D = mix(3.0, 0.9, smooth(0, 1, Math.log(z) / Math.log(CLOSEST)));
-    this.cam.projectionMatrix.set(D / hw, 0, 0, -D * n.x / hw, 0, D / hh, 0, -D * cy / hh, 0, 0, 0, 0, 0, 0, 0, D);
+    this.cam.projectionMatrix.set(D / hw, 0, 0, -D * n.x / hw, 0, D / hh, 0, -D * n.y / hh, 0, 0, 0, 0, 0, 0, 0, D);
     this.cam.projectionMatrixInverse.identity();                           // it has none, and nothing here needs it
     // the shield grows as you zoom in, but not as fast as the map does
     this.R = clamp(this.w / 66, 16, 32) * Math.pow(z, 0.7) * n.u;
@@ -120,7 +132,7 @@ export class FlatMap {
   // a place on Earth to the map
   from(p, out = new THREE.Vector3()) { const y = clamp(p.y, -0.9962, 0.9962); return out.set(around(Math.atan2(-p.z, p.x) - this.lon), Math.atanh(y), 0); }
   // the map to the screen, taking the copy nearest the middle of the view
-  toScreen(p, out) { const n = this.now; out.x = this.w / 2 + around(p.x - n.x) / n.u; out.y = this.h / 2 - this.lift(n.u) - (p.y - n.y) / n.u; return out; }
+  toScreen(p, out) { const n = this.now; out.x = this.w / 2 + around(p.x - n.x) / n.u; out.y = this.h / 2 - (p.y - n.y) / n.u; return out; }
 
   inShield(p) { const x = p.x - this.spot.x, y = p.y - this.spot.y, r = this.R; return y >= 0 ? x * x + y * y < r * r : x * x + (y / SQUASH) ** 2 < r * r; }
   // the point on the real shield that a hit at this place on the map stands for

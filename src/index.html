@@ -45,17 +45,23 @@
 
   <div id="speeds" class="menu" role="menu" aria-label="Speed" hidden></div>
   <div id="settings" class="menu" role="menu" aria-label="Settings" hidden>
-    <button role="menuitemcheckbox" id="s-flat" aria-checked="false">Flat Earth<small>The whole world at once, on a map. Drag it, and zoom with the wheel or a pinch.</small></button>
+    <button role="menuitemcheckbox" id="s-flat" aria-checked="false">Flat Earth<small>The whole world on a map. Drag it, and zoom with the wheel or a pinch.</small></button>
+    <button role="menuitemcheckbox" id="s-prints" aria-checked="true">Footprints<small>Every place that sends a request keeps a mark, which grows each time it comes back.</small></button>
     <button role="menuitemcheckbox" id="s-fixed" aria-checked="false">Fixed view<small>Holds the Earth and the stars still. You can still turn it by hand.</small></button>
     <button role="menuitemcheckbox" id="s-light" aria-checked="true">Day and night<small>The sun moves with the clock. Turn this off for daylight everywhere.</small></button>
   </div>
 
   <section id="card" hidden aria-live="polite">
-    <button id="close" aria-label="Close">&#10005;</button>
+    <button class="x" id="close" aria-label="Close">&#10005;</button>
     <p id="c-line"><code id="c-path"></code><b id="c-status"></b></p>
     <p id="c-why"></p>
     <dl id="c-facts"></dl>
-    <button id="ride">Ride along</button>
+    <div class="acts"><button id="ride">Ride along</button><button id="only">Only this visitor</button></div>
+  </section>
+
+  <section id="who" aria-live="polite" hidden>
+    <p><b id="w-name"></b><span id="w-facts"></span></p>
+    <button id="w-next">Next visit</button><button id="w-all">Show everyone</button>
   </section>
 
   <footer>
@@ -72,6 +78,14 @@
     </div>
   </footer>
 </div>
+
+<section id="end" aria-live="polite" hidden>
+  <button class="x" id="e-close" aria-label="Close">&#10005;</button>
+  <h2 id="e-title"></h2>
+  <p id="e-sub"></p>
+  <dl id="e-facts"></dl>
+  <div class="acts"><button id="again">Play again</button></div>
+</section>
 <!--JS-->
 </body>
 </html>

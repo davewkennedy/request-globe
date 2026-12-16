@@ -3,12 +3,11 @@
 //
 // Log lines are written by strangers. Nothing from one is ever used as HTML:
 // it only reaches the page as plain text (see hud.js).
-import { OK, GONE, PROBE, ATTACK, NEMESIS, buildDay, firstAfter, turnedAway } from './traffic.js';
-import { SERVER } from './traffic.js';
+import { SERVER, OK, GONE, PROBE, ATTACK, NEMESIS, buildDay, firstAfter, turnedAway } from './traffic.js';
+import { num, some, the } from './ending.js';
 
 // ---- where an address is -------------------------------------------------
 const SHORT = { HK: 'Hong Kong', MO: 'Macau', PS: 'Palestine', MM: 'Myanmar', CD: 'Congo (Kinshasa)', CG: 'Congo (Brazzaville)' };
-const the = (n) => (/^(United|Nether|Philipp|Dominican R|Baham|Maldives|Seychelles|Central|Cayman|Comoros|Solomon|Marshall)/.test(n) ? 'the ' + n : n);
 let geo = null;
 export async function loadGeo() {
   if (geo) return geo;
@@ -162,7 +161,6 @@ export class Reader {
 // A source is { name, get }. get() opens the file afresh, because a log that is
 // still being written can't be read from a copy of itself opened earlier.
 const OTHER = /\.(html?|css|m?js|ts|json|xml|ya?ml|md|csv|tsv|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|webp|svg|ico|bmp|tiff?|mp[34]|mov|avi|mkv|wav|woff2?|ttf|otf|zip|7z|rar|tar|tgz|bz2|xz|cab|iso|exe|dll|msi|sys|pdb|lnk|bat|cmd|ps1|sh|py|cs|cpp|h|java|php\d?|aspx?|ashx|config|ini|sql|[ml]df|bak|db|sqlite\d?|etl|evtx?|blg|dmp|dat|bin)$/i;
-const num = (n) => n.toLocaleString('en-US'), some = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
 const opened = (h) => ({ name: h.name, get: () => h.getFile() });
@@ -280,7 +278,7 @@ export async function readLogs(sources, tell, folder) {
   const pad = Math.min(7200e3, Math.max(30e3, (b - a) * 0.004)), t0 = a - pad;
   const what = used === 1 ? logs[0].s.name : `${num(used)} log files`;
   tell('Reading: putting it in order'); await pause(0);
-  const day = toDay(ev, t0, (b - t0 + pad) / 1000, `${what}: ${some(ev.length, 'request', 'requests')}`), notes = [];
+  const day = toDay(ev, t0, (b - t0) / 1000 + 1, `${what}: ${some(ev.length, 'request', 'requests')}`), notes = [];
   if (used + busy < logs.length) notes.push(`That's more than it can hold at once, so this is the newest part, from ${new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' }).format(a)} on.`);
   if (busy) notes.push(`${some(busy, 'file', 'files')} couldn't be read.`);
   if (folder && other + copies) notes.push(`Left out ${[other && some(other, "file that isn't a web log", "files that aren't web logs"), copies && some(copies, 'copy', 'copies')].filter(Boolean).join(' and ')}.`);
@@ -302,6 +300,16 @@ export function toDay(ev, t0, span, label) {
   return buildDay(ev, { t0, span, label, real: true, waves: findWaves(ev, 0, span), look: (from, to) => findWaves(ev, from, to, to - from < 86400 ? 8 : 25) });
 }
 
+// One visitor's part of a log: everything from that address. Half an hour
+// without a request ends a visit.
+export function onlyFrom(day, ip, city) {
+  const { ev: all, before, prints, ...about } = day, ev = all.filter((e) => e.ip === ip), visits = []; let last = -Infinity;
+  for (const e of ev) { if (e.t - last > 1800) visits.push(e.t); last = e.t; }
+  const part = day.real ? { waves: findWaves(ev, 0, day.span, 8), look: (from, to) => findWaves(ev, from, to, 8) }
+    : { waves: day.waves.filter((w) => ev.some((e) => e.wave && e.wave.name === w.name && e.kind >= PROBE)).map((w) => ({ ...w, tag: 'This visitor was part of it.' })) };
+  return buildDay(ev, { ...about, ...part, only: { ip, city, visits } });
+}
+
 // Bursts of probes and attacks, named for what most of them were after. It
 // looks at one stretch of the log, so a shorter one turns up smaller bursts.
 // least: how many requests it takes to earn a name.
@@ -311,10 +319,11 @@ export function findWaves(ev, from, to, least = 25) {
   const N = 288, w = span / N, c = new Float32Array(N); let all = 0;
   for (let i = i0; i < i1; i++) if (ev[i].kind >= PROBE) { c[Math.min(N - 1, ((ev[i].t - from) / w) | 0)]++; all++; }
   const mid = [...c].sort((a, b) => a - b)[N >> 1], min = Math.max(4, mid * 4, all / N * 2.5), out = [];
-  for (let i = 0; i < N; i++) {
+  for (let i = 0, free = 0; i < N; i++) {
     if (c[i] < min) continue;
-    let j = i; while (j + 1 < N && (c[j + 1] >= min * 0.4 || (j + 2 < N && c[j + 2] >= min))) j++;
-    out.push({ from: from + i * w, to: from + (j + 1) * w, n: c.slice(i, j + 1).reduce((p, q) => p + q, 0) }); i = j;
+    let a = i, j = i; while (a > free && c[a - 1] >= min * 0.4) a--;            // it may have started slowly
+    while (j + 1 < N && (c[j + 1] >= min * 0.4 || (j + 2 < N && c[j + 2] >= min))) j++;
+    out.push({ from: from + a * w, to: from + (j + 1) * w, n: c.slice(a, j + 1).reduce((p, q) => p + q, 0) }); i = j; free = j + 1;
   }
   out.sort((a, b) => b.n - a.n).splice(60);
   // NemesIIS comes in small visits that would drown in the rest, so those get

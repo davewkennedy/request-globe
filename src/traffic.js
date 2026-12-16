@@ -88,7 +88,7 @@ export const WAVES = [
   { id: 'storm', name: 'Back door storm', at: 10.3, len: 1.0, n: 3600, set: SHELLS.concat(HOLES), kind: ATTACK, hubs: 40, actors: 130, tag: 'A botnet tries every known hole at once, from all over the world.' },
   { id: 'holes', name: 'Known holes', at: 15.0, len: 0.6, n: 900, set: HOLES, kind: ATTACK, hubs: 7, actors: 12, tag: 'One scanner works through a list of famous security holes.' },
   { id: 'nemesis', name: 'NemesIIS', at: 18.7, len: 0.6, n: 460, set: NEMESIIS, kind: NEMESIS, hubs: 6, actors: 8, tag: 'A handful of machines try to make a Windows web server run their code.' },
-  { id: 'last', name: 'Second storm', at: 22.6, len: 1.1, n: 2700, set: SECRETS.concat(SHELLS, WORDPRESS, HOLES), kind: ATTACK, hubs: 30, actors: 110, tag: 'The botnet comes back at sunset for another try.' },
+  { id: 'last', name: 'Second storm', at: 22.6, len: 1.1, n: 2700, set: SECRETS.concat(SHELLS, WORDPRESS, HOLES), kind: ATTACK, hubs: 30, actors: 110, again: 'storm', tag: 'The botnet comes back at sunset for another try.' },
 ];
 
 export function makeDay(seed = 20261221) {
@@ -96,12 +96,10 @@ export function makeDay(seed = 20261221) {
   const pick = (a) => a[(r() * a.length) | 0];
   const weighted = (a, w) => { let s = 0; for (const x of a) s += w(x); let k = r() * s; for (const x of a) { k -= w(x); if (k <= 0) return x; } return a[a.length - 1]; };
   const gauss = () => Math.sqrt(-2 * Math.log(1 - r())) * Math.cos(6.2831853 * r());
-  let ipn = 0;
-  const ip = () => {
-    if (r() < 0.16) return `2001:db8:${((r() * 65535) | 0).toString(16)}:${((r() * 4095) | 0).toString(16)}::${((r() * 255) | 0 || 1).toString(16)}`;
-    const net = ['192.0.2.', '198.51.100.', '203.0.113.'][ipn++ % 3];
-    return net + (1 + ((r() * 253) | 0));
-  };
+  // Each visitor gets an address nobody else has. There are only 762 of the
+  // short kind to give out, so many people have a long one.
+  const short = ['192.0.2.', '198.51.100.', '203.0.113.'].flatMap((net) => Array.from({ length: 254 }, (_, i) => net + (i + 1)));
+  const ip = (long = 0.1) => (r() < long || !short.length ? `2001:db8:${((r() * 65535) | 0).toString(16)}:${((r() * 4095) | 0).toString(16)}::${((r() * 255) | 0 || 1).toString(16)}` : short.splice((r() * short.length) | 0, 1)[0]);
   const ev = [];
   const add = (t, city, q, kind, status, who, ua, wave = null) => {
     if (t >= 0 && t < DAY) ev.push({ t, city, q, kind, status, ip: who, ua, wave, seed: r() });
@@ -113,7 +111,7 @@ export function makeDay(seed = 20261221) {
   for (let i = 0; i < 760; i++) {
     const city = weighted(CITIES, (c) => c.w);
     let t; do { t = r() * DAY; } while (r() > awake(hourHere(t, city.lon)));
-    const who = ip(), ua = pick(PEOPLE_UA), pages = 1 + ((r() * r() * 5) | 0);
+    const who = ip(0.65), ua = pick(PEOPLE_UA), pages = 1 + ((r() * r() * 5) | 0);
     for (let p = 0; p < pages; p++) {
       if (r() < 0.04) add(t, city, pick(OLD), GONE, 404, who, ua);
       else add(t, city, weighted(PAGES, (x) => x.w), OK, r() < 0.06 ? 301 : 200, who, ua);
@@ -126,21 +124,22 @@ export function makeDay(seed = 20261221) {
     const city = CITIES.find((c) => c.name === name), who = ip();
     for (let t = r() * 700; t < DAY; t += 260 + r() * 900) add(t, city, pick(BOTS), OK, r() < 0.25 ? 304 : 200, who, 'A search engine crawler');
   }
-  // the background hiss every public server hears
+  // the background hiss every public server hears, from scanners that keep coming back
+  const scanners = Array.from({ length: 220 }, () => ({ city: r() < 0.6 ? pick(CITIES.filter((c) => c.hub)) : weighted(CITIES, (c) => c.w), who: ip(), ua: pick(TOOL_UA) }));
   for (let i = 0; i < 640; i++) {
-    const city = r() < 0.6 ? pick(CITIES.filter((c) => c.hub)) : weighted(CITIES, (c) => c.w);
-    const t = r() * DAY, hole = r() < 0.25;
-    const q = hole ? pick(HOLES) : pick(r() < 0.6 ? SECRETS : WORDPRESS);
-    const who = ip(), ua = pick(TOOL_UA), n = 1 + ((r() * 3) | 0);
+    const { city, who, ua } = pick(scanners), t = r() * DAY, hole = r() < 0.25;
+    const q = hole ? pick(HOLES) : pick(r() < 0.6 ? SECRETS : WORDPRESS), n = 1 + ((r() * 3) | 0);
     for (let j = 0; j < n; j++) add(t + j * (2 + r() * 4), city, j ? pick(hole ? HOLES : SECRETS) : q, hole ? ATTACK : PROBE, 404, who, ua);
   }
   // the waves
+  const crews = {};
   for (const w of WAVES) {
     const pool = w.hubs ? CITIES.filter((c) => c.hub) : CITIES;
     const cities = []; const bag = pool.slice();
     for (let i = 0; i < (w.hubs || 70) && bag.length; i++) cities.push(bag.splice((r() * bag.length) | 0, 1)[0]);
     if (w.hubs >= 30) for (let i = 0; i < 45; i++) cities.push(pick(CITIES));
-    const actors = Array.from({ length: w.actors }, () => ({ city: pick(cities), who: ip(), ua: pick(TOOL_UA), phase: r(), i: (r() * 50) | 0 }));
+    const back = w.again ? crews[w.again].slice(0, 80) : [];          // the same machines as before
+    const actors = crews[w.id] = Array.from({ length: w.actors }, (_, i) => ({ ...(back[i] || { city: pick(cities), who: ip(), ua: pick(TOOL_UA) }), i: (r() * 50) | 0 }));
     for (let i = 0; i < w.n; i++) {
       // ramps up fast, pulses, then trails off
       let x; do { x = r(); } while (r() > Math.min(1, x * 7) * Math.pow(1 - x, 0.8) * 1.15 * (0.55 + 0.45 * Math.sin(x * 31) ** 2));

@@ -236,17 +236,17 @@ export class Arcs {
   clear() {
     this.slots.fill(null); this.attr.iP.array.fill(-1e6);
     for (const k in this.attr) { this.attr[k].clearUpdateRanges(); this.attr[k].needsUpdate = true; }
-    this.dirty.clear(); this.u.uPick.value = -1;
+    this.dirty.clear(); this.emptied = true; this.u.uPick.value = -1;
   }
   update(now, w, h, dpr, camera) {
     this.u.uNow.value = now; this.u.uPx.value.set(w / 2, h / 2); this.u.uDpr.value = dpr;
-    if (this.dirty.size) {
+    if (this.dirty.size || this.emptied) {
       for (const k in this.attr) {
         const at = this.attr[k]; at.clearUpdateRanges();
-        if (this.dirty.size < 64) for (const i of this.dirty) at.addUpdateRange(i * at.itemSize, at.itemSize);
+        if (this.dirty.size < 64 && !this.emptied) for (const i of this.dirty) at.addUpdateRange(i * at.itemSize, at.itemSize);
         at.needsUpdate = true;
       }
-      this.dirty.clear();
+      this.dirty.clear(); this.emptied = false;
     }
   }
   alive(now) { let n = 0; for (const s of this.slots) if (s && now >= s.t0 && now < s.t0 + s.dur * (s.stop + 0.6)) n++; return n; }

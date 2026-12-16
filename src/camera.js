@@ -62,11 +62,14 @@ export class Rig {
       pts.delete(e.pointerId);
       if (pts.size === 0) {
         hold(false); this.lastTouch = performance.now();
-        if (moved < 8 && performance.now() - downAt < 450 && this.onTap) this.onTap(e.clientX, e.clientY, e.pointerType);
+        if (e.type === 'pointerup' && moved < 8 && performance.now() - downAt < 450 && this.onTap) this.onTap(e.clientX, e.clientY, e.pointerType);
       }
     };
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
+    // A phone follows a tap with a click on whatever is under the finger by then,
+    // such as a button on the card the tap just opened. The tap was enough.
+    el.addEventListener('touchend', (e) => { if (e.cancelable) e.preventDefault(); });
     el.addEventListener('contextmenu', (e) => e.preventDefault());
     el.addEventListener('wheel', (e) => { e.preventDefault(); this.grab(); this.lastTouch = performance.now(); const d = clamp(e.deltaY, -120, 120); if (this.flat) this.flat.zoom(Math.exp(d * 0.0024), e.clientX, e.clientY); else this.zoom(Math.exp(d * 0.0016)); }, { passive: false });
   }

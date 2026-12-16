@@ -86,8 +86,10 @@ something. It doesn't mean anyone got in.
 
 - **Drag** to turn the Earth, **wheel or pinch** to move in and out, and
   **right-drag** to tilt.
-- **Click an arc** to see who sent it and what it was after. Then try
-  "Ride along".
+- **Click an arc** to see who sent it and what it was after. "Ride along"
+  flies with it. "Only this visitor" hides everyone else, in the sky, the
+  counts and the timeline, so you can see when they came and how often they
+  came back.
 - **Click or drag the timeline** to jump. Click a name to go to that wave.
   In your own logs, NemesIIS visits get a name too.
 - **Wheel or pinch on the timeline** to zoom in on part of the log. Then a
@@ -95,18 +97,27 @@ something. It doesn't mean anyone got in.
 - **Click a count** at the top left to hide or show that kind of request,
   in the sky and on the timeline.
 - **Click the speed** to pick another, from real time to 5 hours a second.
-- **Space** pauses, and the **arrow keys** step back or forward.
+- **Space** pauses, the **arrow keys** step back or forward, and **Esc**
+  closes what's open, then brings everyone back.
 - **T** lets the camera fly itself, **U** switches between UTC and local
   time, and **H** hides everything but the Earth.
 - **Sound** is on. Browsers hold it back until your first click, tap or key
   press. The Sound button turns it off, and it stays off next time.
 
-The cog at the bottom right has three settings. They're all remembered.
+When the log runs out, a card sums it up: how many requests, from how many
+countries, the busiest day, and how many probes and attacks got a page
+back. It stays up with the controls hidden, so a video can end on it. Space
+plays the log again.
+
+The cog at the bottom right has four settings. They're all remembered.
 
 - **Flat Earth** swaps the globe for a map of the whole world, without
   clouds. Drag to move it, and zoom with the wheel or a pinch. The map goes
   on forever to the sides. Fixed view, the tour and "Ride along" are for the
   globe, so they wait until you switch back.
+- **Footprints** leaves a mark at every place that sends a request, in the
+  color of what it has sent most. The mark grows each time that place comes
+  back, so a long log slowly draws a map of who has been knocking.
 - **Fixed view** holds the Earth and the stars still, which is easier on
   the eyes at high speed and makes a steadier video. You can still turn the
   Earth by hand. The sun and moon aren't drawn, because they'd whip past.
@@ -155,10 +166,11 @@ map is a Mercator map, so land near the poles looks much bigger than it is.
   website. It plays the made-up day only and can't open a log.
 
 The 3D drawing is in `src`, with one file per part: `earth.js`,
-`atmosphere.js`, `sky.js`, `aurora.js`, `arcs.js`, `shield.js` and
-`post.js`. The flat map is in `flat.js`, and the globe's camera is in
-`camera.js`. Logs are read and sorted in `logs.js`. The timeline is in
-`timeline.js`, and the other controls are in `hud.js`.
+`atmosphere.js`, `sky.js`, `aurora.js`, `arcs.js`, `footprints.js`,
+`shield.js` and `post.js`. The flat map is in `flat.js`, and the globe's
+camera is in `camera.js`. Logs are read and sorted in `logs.js`. The
+timeline is in `timeline.js`, the closing card's sums are in `ending.js`,
+and the other controls are in `hud.js`.
 
 ## Credits
 

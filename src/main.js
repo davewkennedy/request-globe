@@ -5,13 +5,14 @@ import { makeSky } from './sky.js';
 import { makeAurora } from './aurora.js';
 import { makeShield, SHIELD_R } from './shield.js';
 import { Arcs, curve } from './arcs.js';
+import { Footprints } from './footprints.js';
 import { Film } from './post.js';
 import { Rig } from './camera.js';
 import { FlatMap, flatU } from './flat.js';
 import { Hud, SPEEDS } from './hud.js';
 import { Sound } from './audio.js';
 import { SERVER, KINDS, makeDay, firstAfter, turnedAway } from './traffic.js';
-import { Reader, loadGeo, readLogs, fromFiles, fromHandles, fromFolder, fromDrop, toDay } from './logs.js';
+import { Reader, loadGeo, readLogs, fromFiles, fromHandles, fromFolder, fromDrop, toDay, onlyFrom } from './logs.js';
 
 const Q = new URLSearchParams(location.search);
 const phone = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
@@ -78,18 +79,18 @@ async function main() {
   const { earth, air, sheet, uniforms: eu } = makeEarth(tex, quality);
   const heavens = makeSky(stars, tex, quality);
   const shield = makeShield(SERVER, quality);
-  const arcs = new Arcs(quality);
+  const arcs = new Arcs(quality), prints = new Footprints(arcs.u);
   const aurora = makeAurora(quality);
   const flat = new FlatMap(SERVER), globeOnly = new THREE.Group();
   globeOnly.add(...heavens.objects, earth, air, aurora.mesh);
-  scene.add(globeOnly, sheet, ...shield.objects, arcs.group, ...flat.repeat([...arcs.group.children, ...shield.objects]));
+  scene.add(globeOnly, sheet, ...shield.objects, arcs.group, prints.mesh, ...flat.repeat([...arcs.group.children, prints.mesh, ...shield.objects]));
   eu.uServer.value.copy(shield.S); arcs.u.uServer.value.copy(shield.S);
 
   const film = new Film(renderer, quality);
   const rig = new Rig(canvas);
   const sound = new Sound();
   const demo = makeDay();
-  let day = demo;
+  let whole = demo, day = demo;            // the log, and what we're watching of it: all of it, or one visitor
   const spots = new Map(), spot = (c) => { let p = spots.get(c); if (!p) spots.set(c, p = dir(c.lat, c.lon)); return p; };
   const placed = (e) => e.city && !e.city.home;
 
@@ -104,6 +105,8 @@ async function main() {
     fixed: view.length === 5,              // the Earth and the stars hold still
     bright: light.length > 0, day: light.length > 0 ? 1 : 0,                  // daylight everywhere, and how far it has come up
     held: null, room: 0,
+    prints: MANUAL || saved('prints')[0] !== 0,          // a mark for every place a request came from
+    only: null, visit: null, over: false,  // the one visitor we're watching, the visit we jumped to last, and whether the log has run out
     flat: false, wantFlat: map.length === 3 || Q.has('flat'), ready: MANUAL, fade: 1,          // the flat map: showing, and asked for
     tour: !Q.has('still') && view.length !== 5, picked: null, riding: null, shown: KINDS.map(() => true), exposure: 1, real: 0,
   };
@@ -132,7 +135,7 @@ async function main() {
   }
 
   const act = {
-    toggle() { if (S.picked && !S.riding) { act.close(); S.playing = true; } else S.playing = !S.playing; if (!S.playing) S.live = false; state(); },
+    toggle() { if (S.over) { act.seek(0); S.playing = true; state(); return; } if (S.picked && !S.riding) { act.close(); S.playing = true; } else S.playing = !S.playing; if (!S.playing) S.live = false; state(); },
     speed(s) {
       if (s === 'live') toHead(); else { S.live = false; S.speed = s; if (S.riding) S.riding.speed = s; }
       state();
@@ -152,19 +155,27 @@ async function main() {
       keepFlat(); state(); prepare();
     },
     light() { S.bright = !S.bright; save('light', S.bright ? [1] : []); state(); },
+    prints() { S.prints = !S.prints; save('prints', [+S.prints]); prints.turn(S.prints); state(); },
     sound() { sound.toggle(); hud.unhint(); state(); },
-    show(k, on) { S.shown[k] = on; if (!on) { const keep = S.picked; refill(); if (keep) act.close(); } },
+    show(k, on) { S.shown[k] = on; prints.show(S.shown); if (!on) { const keep = S.picked; refill(); if (keep) act.close(); } },
     seek(t) {
       if (S.riding) endRide(true); act.close();
       if (S.live) { S.live = false; S.speed = 120; }
-      hud.holdTo = 0;
+      hud.holdTo = 0; S.visit = null; if (S.over) { S.over = false; hud.ending(false); }
       const end = S.src === 'live' ? Math.min(day.span, head()) : day.span;
       if (S.src === 'live' && t >= end - 1) toHead(); else { S.t = clamp(t, 0, end - 1); refill(); }
       hud.line.show(S.t); state();
     },
     // to just before a wave, whatever the speed
     jump(w) { act.seek(Math.max(0, (w.first ?? w.from) - 0.8 * (S.live ? 120 : S.speed))); },
-    nudge(secs) { act.seek((S.t + secs + day.span) % day.span); },
+    // one visitor: all they did, and when they came back
+    only() { const e = S.picked && S.picked.e; if (S.only) act.everyone(); else if (e) watch({ ip: e.ip, city: e.city }); },
+    everyone() { if (S.only) watch(null); },
+    next() {
+      const all = day.only.visits, from = Math.max(S.t, S.visit ?? -1), t = all.find((x) => x > from) ?? all[0];       // after the last one, back to the first
+      act.seek(Math.max(0, t - 0.8 * (S.live ? 120 : S.speed))); S.visit = t;
+    },
+    nudge(secs) { if (!S.over || secs < 0) act.seek(S.t + secs); },
     demo() { stopLive(); setDay(demo, 'demo', 0.35 * 3600); },
     files(list, folder) { read(async () => fromFiles(list, folder), folder); },
     drop(entries) { read((tell) => fromDrop(entries, tell), entries.some((e) => e.isDirectory)); },
@@ -185,8 +196,9 @@ async function main() {
     indexAt: (t) => firstAfter(day.ev, t),
     ride() { if (S.picked) ride(S.picked.e); },
   };
-  const hud = new Hud(day, SERVER, act);
-  const state = () => hud.state({ playing: S.playing, speed: S.live ? 'live' : S.speed, tour: S.tour, sound: sound.on, fixed: S.fixed, light: !S.bright, flat: S.wantFlat });
+  prints.turn(S.prints);
+  const hud = new Hud(day, SERVER, act); prints.setDay(day);
+  const state = () => hud.state({ playing: S.playing && !S.over, speed: S.live ? 'live' : S.speed, tour: S.tour, sound: sound.on, fixed: S.fixed, light: !S.bright, flat: S.wantFlat, prints: S.prints });
   const keepView = () => save('view', S.fixed ? ['lat', 'lon', 'range', 'tilt', 'heading'].map((k) => rig.want[k]) : []);
   const keepFlat = () => save('flat', S.wantFlat ? flat.get() : []);
   addEventListener('pagehide', () => { if (S.fixed) keepView(); if (S.wantFlat) keepFlat(); });
@@ -214,11 +226,18 @@ async function main() {
   }
   function setDay(d, src, t) {
     if (S.riding) endRide(true);
-    act.close();
-    day = d; S.src = src; S.live = false; S.playing = true;
+    act.close(); S.only = null; S.visit = null; S.over = false; hud.ending(false);
+    whole = day = d; S.src = src; S.live = false; S.playing = true;
     S.speed = SPEEDS.find((x) => d.span / x < 1000) || SPEEDS[SPEEDS.length - 1]; S.t = t;       // the whole of it in a quarter of an hour
-    hud.setDay(d, src); refill(); state();
+    hud.setDay(d, src); hud.who(d); prints.setDay(d); refill(); state();
     if (S.tour) { tour.i = -1; tour.next = 0; } else if (!S.fixed) rig.flyTo({ lat: 20, lon: -104, range: 3.0, tilt: 0 }, 4);     // start where the server is
+  }
+
+  // one visitor, or everyone again, at the same moment in the log
+  const part = () => (S.only ? onlyFrom(whole, S.only.ip, S.only.city) : whole);
+  function watch(one) {
+    act.close(); S.only = one; S.visit = null; day = part();
+    hud.setDay(day, S.src, true); hud.who(day); prints.setDay(day); refill(); hud.restart(S.idx); state(); if (S.over) hud.ending(true);
   }
 
   // Live: the little server sends the last day of the log, then each new line
@@ -244,10 +263,10 @@ async function main() {
       if (!got.length) return;
       for (const e of got) { all.push(e); gap = Math.max(gap, e.ms - Date.now()); }   // it can't have logged the future
       if (!ready) return;
-      const t0 = day.t0; day = rebuild(); S.t += (t0 - day.t0) / 1000;
-      hud.setDay(day, 'live', true); S.idx = firstAfter(day.ev, S.t);
+      const t0 = day.t0; whole = rebuild(); day = part(); const back = (t0 - day.t0) / 1000; S.t += back; if (S.visit !== null) S.visit += back;
+      hud.setDay(day, 'live', true); hud.who(day); prints.setDay(day); S.idx = firstAfter(day.ev, S.t);
       // written to the log late: show them now rather than not at all
-      if (S.live) for (const e of got.slice(-400)) if (e.t < S.t && e.t > S.t - 900 && S.shown[e.kind]) { hud.feed(e); launch(e, S.now + Math.random() * 4); }
+      if (S.live) for (const e of got.slice(-400)) if (e.t < S.t && e.t > S.t - 900 && S.shown[e.kind] && (!S.only || e.ip === S.only.ip)) { hud.feed(e); launch(e, S.now + Math.random() * 4); }
     });
     // open with the last hour in half a minute; frame() goes live when it catches up
     on('ready', () => { ready = true; const d = rebuild(); setDay(d, 'live', Math.max(0, (Date.now() + gap - LAG - d.t0) / 1000 - 3600)); S.speed = 120; state(); if (!trouble) hud.say(''); });
@@ -326,7 +345,7 @@ async function main() {
       this.i = (this.i + 1) % this.shots.length; this.next = 1;
       const s = this.shots[this.i];
       if (s.ride) {
-        const pool = day.ev.slice(S.idx, S.idx + 260).filter((e) => e.kind >= 2 && placed(e) && spot(e.city).angleTo(shield.S) > 0.9);
+        const pool = day.ev.slice(S.idx, S.idx + 260).filter((e) => e.kind >= 2 && placed(e) && (!S.only || e.t < S.t + 5 * S.speed) && spot(e.city).angleTo(shield.S) > 0.9);
         if (pool.length) { this.left = 0.5; ride(pool[(pool.length * 0.37) | 0]); } else this.left = 0;
         return;
       }
@@ -354,10 +373,10 @@ async function main() {
     const want = S.playing && !S.picked ? 1 : 0;
     S.flow += (want - S.flow) * (1 - Math.exp(-dt * (want ? 4 : 9))); if (Math.abs(want - S.flow) < 0.004) S.flow = want;
     const d = dt * S.flow, dT = d * S.speed;
-    S.now += d; S.t += dT;
+    S.now += d; if (!S.over) S.t += dT;
     if (S.live && S.flow > 0.99 && !S.riding) S.t = head();
     if (S.src === 'live' && !S.live && S.t >= head()) toHead();
-    if (S.t >= day.span) { S.t -= day.span; S.idx = 0; }
+    if (S.t >= day.span && !S.over) { S.t = day.span; S.over = true; hud.ending(true); state(); }       // what's in the air still lands
 
     // Launch what is due. At high speed a burst goes out as a quick volley,
     // and a flood is thinned, with room saved up for the next burst.
@@ -372,7 +391,7 @@ async function main() {
       const late = (S.t - e.t) / S.speed;
       launch(e, S.live && late > 0.5 ? S.now + Math.random() * Math.min(4, late) : S.now - late + e.seed * spread);
     }
-    S.idx = Math.max(S.idx, end);
+    S.idx = Math.max(S.idx, end); prints.to(S.idx);
     while (due.length && due[0].lands <= S.now) {
       const a = due.shift(); if (arcs.slots[a.i] !== a) continue;
       const strong = a.special ? 2.2 : 1;
@@ -472,7 +491,7 @@ async function main() {
   Object.assign(rig.now, { lat: -open.sunLat - 4, lon: open.sunLon + 180 - 11, range: 2.5, tilt: 0, heading: -12 }); Object.assign(rig.want, rig.now);
   if (S.fixed) { const [lat, lon, range, tilt, heading] = view; Object.assign(rig.now, { lat, lon, range, tilt, heading }); Object.assign(rig.want, rig.now); rig.userTilt = true; }
   if (Q.has('cam')) { const [lat, lon, range, tilt, heading] = Q.get('cam').split(',').map(Number); Object.assign(rig.now, { lat, lon, range, tilt: tilt || 0, heading: heading || 0 }); Object.assign(rig.want, rig.now); rig.userTilt = true; }
-  window.globe = { S, rig, flat, sheet, globeOnly, due, curve, arcs, shield, film, act, ride, frame, size, hud, renderer, tour, sound, eu, get day() { return day; }, get scale() { return scale; } };
+  window.globe = { S, rig, flat, sheet, globeOnly, due, curve, arcs, prints, shield, film, act, ride, frame, size, hud, renderer, tour, sound, eu, get day() { return day; }, get whole() { return whole; }, get scale() { return scale; } };
   if (WEB || location.protocol === 'file:' || window.GLOBE_PACK) hud.can({ live: false, files: false });   // WEB: set by tools/build.mjs
   else fetch('api/about').then((r) => r.json()).then((a) => { hud.can({ live: a.live, files: a.geo }); if (Q.has('live') && a.live) goLive(); }).catch(() => hud.can({ live: false, files: false }));
   frame(1 / 60);

@@ -6,9 +6,9 @@
 import { KINDS, PROBE, NEMESIS, totalsAt, turnedAway } from './traffic.js';
 import { clamp } from './geo.js';
 import { Timeline } from './timeline.js';
+import { num, some, placeName, sumUp } from './ending.js';
 
 const $ = (id) => document.getElementById(id);
-const num = (n) => n.toLocaleString('en-US');
 const make = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 const ICON = { pause: '<svg viewBox="0 0 16 16"><path d="M3 2h3.6v12H3zM9.4 2H13v12H9.4z"/></svg>', play: '<svg viewBox="0 0 16 16"><path d="M4 1.6 14 8 4 14.4z"/></svg>' };
 const r1 = (x) => (x >= 10 ? Math.round(x) : Math.round(x * 10) / 10);
@@ -39,6 +39,8 @@ export class Hud {
     $('clean').onclick = () => this.clean(true);
     $('close').onclick = () => act.close();
     $('ride').onclick = () => act.ride();
+    $('only').onclick = () => act.only(); $('w-all').onclick = () => act.everyone(); $('w-next').onclick = () => act.next();
+    $('again').onclick = () => act.toggle(); $('e-close').onclick = () => this.ending(false);
     let z = 'utc'; try { z = localStorage.getItem('globe-zone') || z; } catch { /* no storage: UTC it is */ }
     this.setZone(z);
     $('zone').addEventListener('click', (e) => { const b = e.target.closest('button'); if (b) this.setZone(b.dataset.z); });
@@ -53,7 +55,7 @@ export class Hud {
     };
     const menu = (name) => {                 // opens that one, or closes it, and closes the others
       for (const [b, m] of menus) { m.hidden = m.id !== name || !m.hidden; b.setAttribute('aria-expanded', !m.hidden); }
-      place();
+      document.body.classList.toggle('menus', menu.open()); place();
     };
     menu.open = () => menus.some(([, m]) => !m.hidden);
     for (const [b, m] of menus) b.onclick = () => menu(m.id);
@@ -64,6 +66,7 @@ export class Hud {
     $('s-flat').onclick = () => act.flat();
     $('s-fixed').onclick = () => act.fixed();
     $('s-light').onclick = () => act.light();
+    $('s-prints').onclick = () => act.prints();
     $('m-file').onclick = () => { menu(); act.open(); };
     $('m-folder').onclick = () => { menu(); act.folder(); };
     for (const id of ['file', 'folder']) $(id).onchange = (e) => { menu(); if (e.target.files.length) act.files([...e.target.files], id === 'folder'); e.target.value = ''; };
@@ -72,7 +75,7 @@ export class Hud {
     if (!WEB) this.drops(act);
 
     // zooming the timeline finds other waves: keep hold of the one that's on
-    this.line.onNames = (waves) => { const w = this.wave; if (!w) return; this.wave = waves.find((x) => Math.abs(x.from - w.from) < 60) || waves.find((x) => x.name === w.name && x.from < w.to && x.to > w.from) || null; this.line.mark(this.wave); };
+    this.line.onNames = (waves) => { const w = this.wave; if (!w) return; this.wave = waves.find((x) => Math.abs(x.from - w.from) < 60) || waves.find((x) => x.name === w.name && x.from < w.to && x.to > w.from) || null; this.line.mark(this.wave); if (!this.wave) $('note').classList.remove('on'); };
     this.keys(act, menu);
     this.setDay(day, 'demo');
   }
@@ -94,7 +97,7 @@ export class Hud {
       else if (e.key === 'h' || e.key === 'H') this.clean(!document.body.classList.contains('clean'));
       else if (e.key === 't' || e.key === 'T') act.tour();
       else if (e.key === 'u' || e.key === 'U') this.setZone(this.zone === 'utc' ? 'local' : 'utc');
-      else if (e.key === 'Escape') { if (menu.open()) menu(); else { act.close(); this.clean(false); } }
+      else if (e.key === 'Escape') { if (menu.open()) menu(); else if (this.shown || document.body.classList.contains('clean')) { act.close(); this.clean(false); } else if (this.over) this.ending(false); else act.everyone(); }
       else if (e.key === 'ArrowRight') act.nudge(step());
       else if (e.key === 'ArrowLeft') act.nudge(-step());
     });
@@ -103,7 +106,7 @@ export class Hud {
     this.zone = z === 'local' ? 'local' : 'utc'; this.minute = null;
     for (const b of $('zone').children) b.setAttribute('aria-pressed', b.dataset.z === this.zone);
     try { localStorage.setItem('globe-zone', this.zone); } catch { /* fine */ }
-    if (this.shown) this.card(this.shown);
+    if (this.shown) this.card(this.shown); if (this.over) this.ending(true);
     this.line.utc = this.zone === 'utc'; this.line.dirty = true;
   }
   can({ live, files }) {
@@ -135,11 +138,11 @@ export class Hud {
 
   seen(w) { return this.line.on[w.kind]; }
   set(id, v) { if (this.last[id] !== v) { this.last[id] = v; $(id).textContent = v; } }
-  state({ playing, speed, tour, sound, fixed, light, flat }) {
+  state({ playing, speed, tour, sound, fixed, light, flat, prints }) {
     $('play').innerHTML = playing ? ICON.pause : ICON.play; $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
     $('speed').textContent = speedName(speed); $('speed').classList.toggle('live', speed === 'live');
     for (const b of $('speeds').children) { b.setAttribute('aria-checked', b.dataset.s === String(speed)); b.hidden = b.dataset.s === 'live' && this.src !== 'live'; }
-    $('s-fixed').setAttribute('aria-checked', fixed); $('s-light').setAttribute('aria-checked', light); $('s-flat').setAttribute('aria-checked', flat);
+    $('s-fixed').setAttribute('aria-checked', fixed); $('s-light').setAttribute('aria-checked', light); $('s-flat').setAttribute('aria-checked', flat); $('s-prints').setAttribute('aria-checked', prints);
     $('s-fixed').disabled = $('tour').disabled = this.flat = flat;      // the map holds still as it is
     this.live = speed === 'live'; this.playing = playing; this.subAt = 0;
     $('tour').setAttribute('aria-pressed', tour); $('sound').setAttribute('aria-pressed', sound);
@@ -147,7 +150,7 @@ export class Hud {
   }
 
   tick(t, idx, realNow) {
-    const day = this.day, ms = day.t0 + t * 1000, min = Math.floor(ms / 60000);
+    const day = this.day, ms = day.t0 + Math.min(t, day.span - 1) * 1000, min = Math.floor(ms / 60000);
     if (min !== this.minute) { this.minute = min; const f = ZONES[this.zone]; this.set('time', f.time.format(ms)); this.set('date', (this.dated ? f.dated : f.date).format(ms)); }
     totalsAt(day, idx).forEach((n, k) => { const x = num(n); if (this.nums[k].textContent !== x) this.nums[k].textContent = x; });
     this.line.tick(t);
@@ -179,11 +182,20 @@ export class Hud {
     if (this.feedQ.length && realNow > this.feedAt) {
       const e = this.feedQ[this.feedQ.length - 1]; this.feedQ.length = 0;
       this.feedAt = realNow + 130;
-      const li = make('li'); li.style.setProperty('--c', KINDS[e.kind].css);
-      li.append(make('span', `${e.city ? e.city.name : 'Unknown place'}  ${e.q.p}`), make('b', e.status));
-      const f = $('feed'); f.prepend(li); while (f.children.length > this.rows) f.lastChild.remove();
-      if (f.children.length !== this.shaded) $('shade').style.setProperty('--rows', this.shaded = f.children.length);
+      const f = $('feed'); f.prepend(this.row(e)); while (f.children.length > this.rows) f.lastChild.remove();
+      this.shadeFeed();
     }
+  }
+  row(e) {
+    const li = make('li'); li.style.setProperty('--c', KINDS[e.kind].css);
+    li.append(make('span', `${e.city ? e.city.name : 'Unknown place'}  ${e.q.p}`), make('b', e.status)); return li;
+  }
+  shadeFeed() { const n = $('feed').children.length; if (n !== this.shaded) $('shade').style.setProperty('--rows', this.shaded = n); }
+  // someone else is showing: fill the list as if it had been running, and start the caption over
+  restart(i) {
+    this.wave = null; $('note').classList.remove('on'); this.line.mark(null);
+    const list = []; for (const ev = this.day.ev; i-- > 0 && list.length < this.rows;) if (this.line.on[ev[i].kind]) list.push(this.row(ev[i]));
+    this.feedQ.length = 0; $('feed').replaceChildren(...list); this.shadeFeed();
   }
   feed(e) { this.feedQ.push(e); if (this.feedQ.length > 40) this.feedQ.splice(0, 30); }
 
@@ -202,10 +214,23 @@ export class Hud {
       : e.status === 304 ? " Nothing had changed, so the server didn't send it again." : e.status >= 300 ? ' It was sent on to another address.' : '';
     $('c-why').textContent = e.q.why + end;
     const day = this.day, when = `${ZONES[this.zone].full.format(day.t0 + e.t * 1000)} ${this.zone === 'utc' ? 'UTC' : 'local time'}`;
-    const rows = [['From', e.city ? [e.city.name, e.city.land].filter(Boolean).join(', ') : 'Unknown place'], ['Address', day.real ? e.ip : `${e.ip} (made up)`], ['Time', when], ['Sent by', e.ua]];
+    const rows = [['From', placeName(e.city)], ['Address', day.real ? e.ip : `${e.ip} (made up)`], ['Time', when], ['Sent by', e.ua]];
     if (e.q.cve) rows.splice(1, 0, ['Known as', e.q.cve]);
-    $('c-facts').replaceChildren(...rows.flatMap(([a, b]) => [make('dt', a), make('dd', b)]));
-    $('ride').hidden = !e.city || !!e.city.home || this.flat;
+    this.facts('c-facts', rows);
+    $('ride').hidden = !e.city || !!e.city.home || this.flat; $('only').textContent = day.only ? 'Show everyone' : 'Only this visitor';
+  }
+  facts(id, rows) { $(id).replaceChildren(...rows.flatMap(([a, b]) => [make('dt', a), make('dd', b)])); }
+
+  // the one visitor we're watching, if it is only one
+  who(day) {
+    const o = day.only; $('who').hidden = !o; document.body.classList.toggle('only', !!o); if (!o) return;
+    this.set('w-name', `Only ${o.ip}`); $('w-next').hidden = o.visits.length < 2;
+    this.set('w-facts', `${placeName(o.city)}. ${some(day.ev.length, 'request', 'requests')} in ${some(o.visits.length, 'visit', 'visits')}.`);
+  }
+  // the card at the end of the log
+  ending(on) {
+    this.over = on; $('end').hidden = !on; document.body.classList.toggle('over', on); if (!on) return;
+    const s = sumUp(this.day, this.zone === 'utc'); this.set('e-title', s.title); this.set('e-sub', s.sub); this.facts('e-facts', s.rows);
   }
   pin(id, x, y, on, text) {
     const p = $(id); p.style.opacity = on ? 1 : 0;
