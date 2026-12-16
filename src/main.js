@@ -117,7 +117,7 @@ async function main() {
       state();
     },
     tour() { S.tour = !S.tour; if (S.tour) { act.close(); tour.next = 0; } state(); },
-    sound() { sound.toggle(); state(); },
+    sound() { sound.toggle(); hud.say(''); state(); },
     show(k, on) { S.shown[k] = on; if (!on) { const keep = S.picked; refill(); if (keep) act.close(); } },
     seek(t) {
       if (S.riding) endRide(true); act.close();
@@ -300,7 +300,7 @@ async function main() {
       const strong = a.special ? 2.2 : 1;
       curve(a, a.stop, v);
       if (!turnedAway(a.e)) shield.land(); else shield.hit(v, KINDS[a.kind].color, a.lands, strong);
-      if (sound.on) { v2.copy(v).project(rig.cam); sound.hit(a.kind, v2.x * 0.8, strong); }
+      if (sound.running) { v2.copy(v).project(rig.cam); sound.hit(a.kind, v2.x * 0.8, strong); }
     }
 
     // sky for this moment
@@ -374,6 +374,9 @@ async function main() {
   frame(1 / 60);
   document.getElementById('load').classList.add('done');
   document.body.dataset.ready = '1';
-  if (!MANUAL) requestAnimationFrame((t) => { last = t; loop(t); });
+  if (MANUAL) return;
+  requestAnimationFrame((t) => { last = t; loop(t); });
+  let silent = true; sound.arm(() => { silent = false; hud.say(''); });
+  setTimeout(() => { if (silent && sound.on) hud.say(`${matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click'} anywhere for sound`); }, 1500);
 }
 main().catch((e) => { console.error(e); document.getElementById('loadmsg').textContent = 'Something went wrong while starting: ' + e.message; });

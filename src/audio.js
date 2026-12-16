@@ -1,10 +1,46 @@
 // All the sound is made on the spot: a low hum for space, a soft bell when
 // a page is served, and a dull knock when something hits the shield.
+//
+// It's on from the start, but browsers keep a page silent until you click,
+// tap or press a key. So it waits for that, then fades in. If you turn it
+// off, it stays off the next time too.
+const KEY = 'globe-sound', GESTURES = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
+
 export class Sound {
-  constructor() { this.on = false; this.next = 0; }
-  start() {
-    if (this.ctx) return;
-    const c = this.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  constructor() {
+    this.next = 0; this.on = true;
+    try { this.on = localStorage.getItem(KEY) !== 'off'; } catch { /* no storage: on */ }
+    try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch { this.on = false; }
+  }
+  get running() { return !!this.out && this.ctx.state === 'running'; }
+  // Call once. heard() runs when sound starts for the first time.
+  arm(heard) {
+    if (!this.ctx) return;
+    this.heard = heard;
+    const first = (e) => {
+      if (!this.on || (e.target.closest && e.target.closest('#sound'))) return;       // the button sees to itself
+      if (!navigator.userActivation || navigator.userActivation.hasBeenActive) this.wake();
+    };
+    for (const g of GESTURES) addEventListener(g, first, { capture: true, passive: true });
+    this.disarm = () => { for (const g of GESTURES) removeEventListener(g, first, { capture: true }); };
+    document.addEventListener('visibilitychange', () => this.level());
+    setTimeout(() => { if (this.on && this.ctx.state === 'running') this.wake(); }, 250);   // some browsers allow it right away
+  }
+  wake() {
+    this.build(); this.level();
+    this.ctx.resume().then(() => { if (this.disarm) { this.disarm(); this.disarm = null; this.heard(); } });
+  }
+  // up when it's on and you're looking, otherwise down and then asleep
+  level() {
+    if (!this.out) return;
+    const up = this.on && !document.hidden, c = this.ctx;
+    clearTimeout(this.rest);
+    if (up) c.resume(); else this.rest = setTimeout(() => c.suspend(), 900);
+    this.out.gain.setTargetAtTime(up ? 0.8 : 0, c.currentTime, up ? 0.4 : 0.15);
+  }
+  build() {
+    if (this.out) return;
+    const c = this.ctx;
     this.out = c.createGain(); this.out.gain.value = 0;
     const comp = c.createDynamicsCompressor(); comp.threshold.value = -18; comp.ratio.value = 5;
     this.out.connect(comp).connect(c.destination);
@@ -25,13 +61,14 @@ export class Sound {
     this.noise = n;
   }
   toggle() {
-    this.on = !this.on;
-    if (this.on) { this.start(); this.ctx.resume(); }
-    if (this.ctx) this.out.gain.setTargetAtTime(this.on ? 0.8 : 0, this.ctx.currentTime, 0.4);
-    return this.on;
+    if (!this.ctx) return;
+    // pressing it while it's on but still silent means "let me hear it"
+    if (!this.on || this.running) this.on = !this.on;
+    try { localStorage.setItem(KEY, this.on ? 'on' : 'off'); } catch { /* fine */ }
+    if (this.on) this.wake(); else this.level();
   }
   hit(kind, pan, strength = 1) {
-    if (!this.on) return;
+    if (!this.on || !this.running) return;
     const c = this.ctx, t = c.currentTime;
     if (t < this.next && strength <= 1) return;
     this.next = t + 0.055 + Math.random() * 0.03;

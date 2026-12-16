@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist'), geo = path.join(root, 'geo');
 const port = +process.argv[2] || 8260;
-const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.gz': 'application/gzip', '.bin': 'application/octet-stream', '.ico': 'image/x-icon' };
+const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.gz': 'application/gzip', '.bin': 'application/octet-stream', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8' };
 const config = () => { try { return JSON.parse(fs.readFileSync(process.argv[3] || path.join(root, 'live.json'), 'utf8')); } catch { return null; } };
 
 // How far the server's clock is from this PC's, in milliseconds. Asks the

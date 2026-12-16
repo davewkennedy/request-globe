@@ -87,6 +87,8 @@ something. It doesn't mean anyone got in.
 - **Space** pauses, and the **arrow keys** step back or forward.
 - **T** lets the camera fly itself, **U** switches between UTC and local
   time, and **H** hides everything but the Earth.
+- **Sound** is on. Browsers hold it back until your first click, tap or key
+  press. The Sound button turns it off, and it stays off next time.
 
 ## Set up live
 
