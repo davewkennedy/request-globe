@@ -1,0 +1,379 @@
+import * as THREE from 'three';
+import { dir, sky, clamp, mix, smooth, RAD } from './geo.js';
+import { makeEarth } from './earth.js';
+import { makeSky } from './sky.js';
+import { makeAurora } from './aurora.js';
+import { makeShield, SHIELD_R } from './shield.js';
+import { Arcs, curve } from './arcs.js';
+import { Film } from './post.js';
+import { Rig } from './camera.js';
+import { Hud } from './hud.js';
+import { Sound } from './audio.js';
+import { SERVER, KINDS, makeDay, firstAfter, turnedAway } from './traffic.js';
+import { Reader, loadGeo, readFiles, toDay } from './logs.js';
+
+const Q = new URLSearchParams(location.search);
+const phone = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
+const tier = Q.get('q') || window.GLOBE_TIER || (phone ? 'low' : 'high');
+const quality = { high: tier === 'high' };
+const MANUAL = Q.has('manual');             // frames are stepped from outside (for screenshots)
+
+// ---- loading -------------------------------------------------------------
+const FILES = quality.high
+  ? { day: 'day-8k.webp', night: 'night-8k.webp', clouds: 'clouds-8k.webp', normal: 'normal-4k.jpg', water: 'water-4k.jpg', dayInset: 'day-in.webp', nightInset: 'night-in.jpg', moon: 'moon.jpg', milky: 'milky.webp' }
+  : { day: 'day-4k.webp', night: 'night-4k.jpg', clouds: 'clouds-4k.jpg', normal: 'normal-2k.jpg', water: 'water-2k.jpg', dayInset: 'day-in-s.webp', nightInset: 'night-in-s.jpg', moon: 'moon.jpg', milky: 'milky.webp' };
+const url = (f) => (window.GLOBE_PACK ? window.GLOBE_PACK[f] : 'assets/' + f);
+const GREY = new Set(['night', 'clouds', 'water', 'nightInset']), COLOR = new Set(['day', 'dayInset', 'moon', 'milky']);
+let loaded = 0;
+const step = () => { loaded++; document.getElementById('loadbar').style.width = `${Math.round(loaded / (Object.keys(FILES).length + 1) * 100)}%`; };
+
+async function loadTextures(max) {
+  const tex = {};
+  await Promise.all(Object.entries(FILES).map(async ([k, f]) => {
+    const img = new Image(); img.src = url(f); await img.decode();
+    const t = new THREE.Texture(img);
+    if (GREY.has(k)) t.format = THREE.RedFormat;
+    if (COLOR.has(k)) t.colorSpace = THREE.SRGBColorSpace;
+    t.wrapS = k.endsWith('Inset') ? THREE.ClampToEdgeWrapping : THREE.RepeatWrapping;
+    t.minFilter = THREE.LinearMipmapLinearFilter; t.anisotropy = Math.min(max, quality.high ? 12 : 4);
+    t.needsUpdate = true; tex[k] = t; step();
+  }));
+  return tex;
+}
+async function loadStars() {
+  const b = await (await fetchAny(url('stars.bin'))).arrayBuffer(); step();
+  return new Float32Array(b);
+}
+// a page opened straight from disk may not fetch(), even from inside itself
+async function fetchAny(u) {
+  if (!u.startsWith('data:')) return fetch(u);
+  const s = atob(u.slice(u.indexOf(',') + 1)), a = new Uint8Array(s.length);
+  for (let i = 0; i < s.length; i++) a[i] = s.charCodeAt(i);
+  return new Response(a);
+}
+
+async function main() {
+  const canvas = document.getElementById('gl');
+  let renderer;
+  try { renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', preserveDrawingBuffer: MANUAL }); }
+  catch { document.getElementById('loadmsg').textContent = "This browser can't draw 3D graphics. Try a current Chrome, Edge, Firefox or Safari."; return; }
+  renderer.outputColorSpace = THREE.LinearSRGBColorSpace;      // the film pass does its own conversion
+  renderer.info.autoReset = false;
+
+  const [tex, stars] = await Promise.all([loadTextures(renderer.capabilities.getMaxAnisotropy()), loadStars()]);
+
+  const scene = new THREE.Scene();
+  const { earth, air, uniforms: eu } = makeEarth(tex, quality);
+  const heavens = makeSky(stars, tex, quality);
+  const shield = makeShield(SERVER, quality);
+  const arcs = new Arcs(quality);
+  const aurora = makeAurora(quality);
+  scene.add(...heavens.objects, earth, air, aurora.mesh, ...shield.objects, arcs.group);
+  eu.uServer.value.copy(shield.S); arcs.u.uServer.value.copy(shield.S);
+
+  const film = new Film(renderer, quality);
+  const rig = new Rig(canvas);
+  const sound = new Sound();
+  const demo = makeDay();
+  let day = demo;
+  const spots = new Map(), spot = (c) => { let p = spots.get(c); if (!p) spots.set(c, p = dir(c.lat, c.lon)); return p; };
+  const placed = (e) => e.city && !e.city.home;
+  const SPEEDS = [30, 120, 400, 1200];
+
+  // ---- state -------------------------------------------------------------
+  const S = {
+    t: +(Q.get('t') ?? 0.35 * 3600), now: 10, src: 'demo', live: false, speeds: SPEEDS, speed: SPEEDS[1], playing: true, flow: 1, idx: 0,
+    tour: !Q.has('still'), picked: null, riding: null, shown: KINDS.map(() => true), exposure: 1, real: 0,
+  };
+  S.idx = firstAfter(day.ev, S.t);
+  const due = [];                          // arrivals still to come, soonest first
+  const sun = new THREE.Vector3(), moon = new THREE.Vector3(), v = new THREE.Vector3(), v2 = new THREE.Vector3();
+
+  function launch(e, t0, opt) {
+    if (!placed(e)) {                      // no place to draw it from: just show the answer
+      if (t0 < S.now - 1) return null;
+      if (turnedAway(e)) shield.hit(v.copy(shield.S).multiplyScalar(2), KINDS[e.kind].color, S.now, 0.7); else shield.land();
+      return null;
+    }
+    const arc = arcs.launch(e, spot(e.city), shield.S, S.now, SHIELD_R, { ...opt, t0 });
+    let i = due.length; while (i > 0 && due[i - 1].lands > arc.lands) i--;
+    due.splice(i, 0, arc);
+    return arc;
+  }
+  function refill() {                      // after a jump, fill the sky as if it had been running
+    arcs.clear(); shield.clear(); due.length = 0;
+    S.idx = firstAfter(day.ev, S.t);
+    const from = firstAfter(day.ev, S.t - 2.4 * S.speed), many = S.idx - from, keep = Math.min(1, arcs.N * 0.6 / Math.max(1, many));
+    for (let i = from; i < S.idx; i++) { const e = day.ev[i]; if (S.shown[e.kind] && e.seed < keep) launch(e, S.now - (S.t - e.t) / S.speed); }
+    while (due.length && due[0].lands < S.now) due.shift();
+  }
+
+  const act = {
+    toggle() { if (S.picked && !S.riding) { act.close(); S.playing = true; } else S.playing = !S.playing; if (!S.playing) S.live = false; state(); },
+    speed() {
+      const all = S.src === 'live' ? [...S.speeds, 'live'] : S.speeds;
+      const n = all[(all.indexOf(S.live ? 'live' : S.speed) + 1) % all.length];
+      if (n === 'live') toHead(); else { S.live = false; S.speed = n; }
+      state();
+    },
+    tour() { S.tour = !S.tour; if (S.tour) { act.close(); tour.next = 0; } state(); },
+    sound() { sound.toggle(); state(); },
+    show(k, on) { S.shown[k] = on; if (!on) { const keep = S.picked; refill(); if (keep) act.close(); } },
+    seek(t) {
+      if (S.riding) endRide(true); act.close();
+      if (S.live) { S.live = false; S.speed = S.speeds[1]; }
+      const end = S.src === 'live' ? Math.min(day.span, head()) : day.span;
+      if (S.src === 'live' && t >= end - 1) toHead(); else { S.t = clamp(t, 0, end - 1); refill(); }
+      state();
+    },
+    nudge(d) { act.seek((S.t + d * day.span + day.span) % day.span); },
+    demo() { stopLive(); setDay(demo, 'demo', 0.35 * 3600); },
+    async files(list) {
+      hud.say('Reading…');
+      try { const d = await readFiles(list, (m) => hud.say(m)); stopLive(); setDay(d, 'files', 0); hud.say(d.lost ? `${d.lost.toLocaleString('en-US')} requests came from places the database doesn't know. They count, but have no arc.` : ''); }
+      catch (e) { if (!e.plain) console.error(e); hud.say(e.plain ? e.message : "Couldn't read that: " + e.message); }
+    },
+    live() { goLive(); },
+    behind: () => head() - S.t,
+    close() { S.picked = null; arcs.u.uPick.value = -1; hud.card(null); },
+    indexAt: (t) => firstAfter(day.ev, t),
+    ride() { if (S.picked) ride(S.picked.e); },
+  };
+  const hud = new Hud(day, SERVER, act);
+  const state = () => hud.state({ playing: S.playing, speed: S.live ? 'live' : S.speed, tour: S.tour, sound: sound.on });
+
+  // ---- which log we're watching ---------------------------------------------
+  function setDay(d, src, t) {
+    if (S.riding) endRide(true);
+    act.close();
+    day = d; S.src = src; S.live = false; S.playing = true;
+    const days = d.span / 86400, m = src !== 'files' ? 1 : days > 1 ? days : clamp(days * 2, 1 / 60, 1);
+    S.speeds = src === 'live' ? [1, 30, 120, 400] : SPEEDS.map((x) => Math.max(1, Math.round(x * m)));
+    S.speed = S.speeds[1]; S.t = t;
+    hud.setDay(d, src); refill(); state();
+    if (S.tour) { tour.i = -1; tour.next = 0; } else rig.flyTo({ lat: 20, lon: -104, range: 3.0, tilt: 0 }, 4);     // start where the server is
+  }
+
+  // Live: the little server sends the last day of the log, then each new line
+  // as it's written. We play it a bit behind, because IIS saves in batches.
+  const LAG = 75e3, HOUR = 3600e3;
+  let stream = null;
+  let gap = 0;                             // the server's clock may not match ours: follow its time, as logged
+  const head = () => (Date.now() + gap - LAG - day.t0) / 1000;
+  const stopLive = () => { if (stream) { stream.close(); stream = null; } };
+  const liveStart = () => Math.floor((Date.now() + gap - 24 * HOUR) / HOUR) * HOUR;
+  function toHead() { S.live = true; S.speed = 1; S.playing = true; S.t = head(); refill(); state(); }
+  async function goLive() {
+    stopLive(); hud.say('Opening the server log…');
+    try { await loadGeo(); } catch (e) { hud.say(e.message); return; }
+    const rd = new Reader(); let all = [], ready = false, trouble = false;
+    const es = stream = new EventSource('/api/live');
+    const on = (n, f) => es.addEventListener(n, (m) => { if (stream === es) f(JSON.parse(m.data)); });
+    const rebuild = () => { const t0 = liveStart(); all = all.filter((e) => e.ms >= t0); return toDay(all, t0, 26 * 3600, 'Live from your server'); };
+    on('hello', (m) => { gap = m.gap; all = []; ready = false; });
+    on('lines', (m) => {
+      if (m.fields) rd.line(m.fields);
+      const got = []; for (const l of m.lines) { const e = rd.line(l); if (e) got.push(e); }
+      if (!got.length) return;
+      for (const e of got) { all.push(e); gap = Math.max(gap, e.ms - Date.now()); }   // it can't have logged the future
+      if (!ready) return;
+      const t0 = day.t0; day = rebuild(); S.t += (t0 - day.t0) / 1000;
+      hud.setDay(day, 'live', true); S.idx = firstAfter(day.ev, S.t);
+      // written to the log late: show them now rather than not at all
+      if (S.live) for (const e of got.slice(-400)) if (e.t < S.t && e.t > S.t - 900 && S.shown[e.kind]) { hud.feed(e); launch(e, S.now + Math.random() * 4); }
+    });
+    // open with the last hour in half a minute; frame() goes live when it catches up
+    on('ready', () => { ready = true; const d = rebuild(); setDay(d, 'live', Math.max(0, (Date.now() + gap - LAG - d.t0) / 1000 - 3600)); S.speed = 120; state(); if (!trouble) hud.say(''); });
+    on('trouble', (m) => { trouble = true; hud.say(m.text); });
+    es.onerror = () => { if (stream === es && !ready && es.readyState === 2) { stopLive(); hud.say("Live isn't available. See README.md to set it up."); } };
+  }
+  rig.onGrab = () => { if (S.tour) { S.tour = false; state(); } if (S.riding) endRide(); };
+  rig.onTap = (x, y, how) => {
+    if (document.body.classList.contains('clean')) { hud.clean(false); return; }
+    if (S.riding) return;
+    const a = arcs.pick(x, y, innerWidth, innerHeight, rig.cam, S.now, how === 'mouse' ? 22 : 38);
+    if (!a) { act.close(); return; }
+    S.picked = a; arcs.u.uPick.value = a.i; hud.card(a.e);
+  };
+
+  // ---- riding along with one request --------------------------------------
+  function ride(e, opt = {}) {
+    act.close();
+    if (!placed(e)) return;
+    const A = spot(e.city), ang = Math.acos(clamp(A.dot(shield.S), -1, 1));
+    const secs = opt.secs ?? clamp(4.5 + 3.2 * ang, 5, 10), lift = 0.030 + 0.045 * ang;
+    const arc = launch(e, S.now + (opt.lead ?? 1.5), { dur: secs, lift });
+    arc.special = true; S.riding = { arc, speed: S.speed }; S.speed = Math.min(S.speed, S.speeds[0]); S.playing = true;
+    const L = ang * (1 + lift), gap = 0.15 / L, up = new THREE.Vector3(), ahead = new THREE.Vector3(), m = new THREE.Matrix4(), side = new THREE.Vector3();
+    const endGap = Math.max(gap, (SHIELD_R + 0.16) / L);
+    const at = (t, out) => { if (t >= 0) return curve(arc, Math.min(t, 1), out); curve(arc, 0, out); curve(arc, 0.01, ahead).sub(out).multiplyScalar(-t / 0.01); return out.sub(ahead).normalize().multiplyScalar(1.0); };
+    const flip = e.seed > 0.5 ? 1 : -1;
+    rig.startRide({
+      fov: rig.baseFov > 40 ? 66 : 52,
+      pose(_, p, q) {
+        const h = (S.now - arc.t0) / arc.dur, near = smooth(arc.stop - 0.30, arc.stop, h);
+        const back = mix(gap, endGap, near);
+        const ct = Math.min(h, arc.stop) - back;
+        at(ct, p); up.copy(p).normalize();
+        at(Math.max(0, Math.min(h, arc.stop)) + 0.02, v2); side.copy(v2).sub(p).cross(up).normalize();
+        p.addScaledVector(up, 0.046 + 0.04 * near).addScaledVector(side, flip * (0.020 + 0.085 * near));
+        if (p.length() < 1.035) p.setLength(1.035);
+        at(clamp(h, 0.02, arc.stop) + 0.01, v2); ahead.copy(v2).sub(p); const D = ahead.length(); ahead.divideScalar(D);
+        const slope = ahead.dot(up); ahead.addScaledVector(up, -slope).normalize();        // level
+        const dip = Math.acos(Math.min(1, 1 / p.length()));                              // how far down the horizon is
+        const pitch = clamp(slope, -0.9, 0.9) * 0.5 - dip * 0.86;
+        v2.copy(p).addScaledVector(ahead, D * Math.cos(pitch)).addScaledVector(up, D * Math.sin(pitch));
+        v2.lerp(v.copy(shield.S).multiplyScalar(1 + SHIELD_R * 0.45), smooth(0.25, 1, near) * 0.85);
+        m.lookAt(p, v2, up); q.setFromRotationMatrix(m);
+        return S.now > arc.lands + 2.6;
+      },
+      onEnd: () => endRide(true),
+    });
+    hud.card(null); state();
+  }
+  function endRide(now) { if (!S.riding) return; S.speed = S.riding.speed; S.riding = null; rig.stopRide(); state(); if (now) tour.next = 0; }
+
+  // ---- the tour -------------------------------------------------------------
+  const tour = {
+    i: -1, next: 0, left: 0, move: {},
+    shots: [
+      { lat: 20, lon: -104, range: 3.0, tilt: 0, secs: 6, hold: 9, move: { lon: -0.9 } },
+      { lat: 34.0, lon: -116.6, range: 0.80, tilt: 64, heading: 24, secs: 6, hold: 12, move: { heading: -2.2 } },
+      { ride: true },
+      { lat: 12, lon: -138, range: 2.3, tilt: 14, heading: 18, secs: 5.5, hold: 9, move: { lon: 1.1 } },
+      { lat: 35.6, lon: -116.6, range: 0.62, tilt: 72, heading: 200, secs: 6, hold: 12, move: { heading: 2.0 } },
+      { ride: true },
+      { lat: 34, lon: -62, range: 3.1, tilt: 0, secs: 6, hold: 9, move: { lon: -1.2 } },
+    ],
+    run(dt) {
+      if (!S.tour || S.riding || rig.fly || S.picked) return;
+      this.left -= dt;
+      if (this.left > 0 && this.next) { for (const k in this.move) rig.want[k] += this.move[k] * dt; return; }
+      this.i = (this.i + 1) % this.shots.length; this.next = 1;
+      const s = this.shots[this.i];
+      if (s.ride) {
+        const pool = day.ev.slice(S.idx, S.idx + 260).filter((e) => e.kind >= 2 && placed(e) && spot(e.city).angleTo(shield.S) > 0.9);
+        if (pool.length) { this.left = 0.5; ride(pool[(pool.length * 0.37) | 0]); } else this.left = 0;
+        return;
+      }
+      rig.flyTo({ lat: s.lat, lon: s.lon, range: s.range * (rig.baseFov > 40 && s.range > 2 ? 1.02 : 1), tilt: s.tilt, heading: s.heading || 0 }, s.secs);
+      this.left = s.hold; this.move = s.move;
+    },
+  };
+
+  // ---- frame ------------------------------------------------------------------
+  let W = 0, H = 0, scale = 1;
+  const maxDpr = () => Math.min(devicePixelRatio || 1, quality.high ? 2 : 2);
+  let dpr = Math.min(maxDpr(), quality.high ? 1.5 : 1.6);
+  function size() {
+    W = innerWidth; H = innerHeight;
+    const r = MANUAL ? +(Q.get('dpr') || 1) : dpr * scale;
+    renderer.setPixelRatio(r); renderer.setSize(W, H, false);
+    film.setSize(Math.max(2, Math.floor(W * r)), Math.max(2, Math.floor(H * r)));
+    rig.setSize(W, H);
+    rig.lift = W < 641 ? 0.10 : 0.035;
+    hud.resize();
+  }
+
+  function frame(dt) {
+    S.real += dt;
+    const want = S.playing && !S.picked ? 1 : 0;
+    S.flow += (want - S.flow) * (1 - Math.exp(-dt * (want ? 4 : 9))); if (Math.abs(want - S.flow) < 0.004) S.flow = want;
+    const d = dt * S.flow, dT = d * S.speed;
+    S.now += d; S.t += dT;
+    if (S.live && S.flow > 0.99 && !S.riding) S.t = head();
+    if (S.src === 'live' && !S.live && S.t >= head()) toHead();
+    if (S.t >= day.span) { S.t -= day.span; S.idx = 0; }
+
+    // launch what is due, thinning it out if it would flood the sky
+    const end = firstAfter(day.ev, S.t), n = Math.max(0, end - S.idx), cap = Math.max(1, (quality.high ? 260 : 130) * Math.max(dt, 1 / 120));
+    for (let i = S.idx; i < end; i++) {
+      const e = day.ev[i];
+      if (!S.shown[e.kind]) continue;
+      hud.feed(e);
+      const late = (S.t - e.t) / S.speed;
+      if (n <= cap || Math.random() < cap / n) launch(e, S.live && late > 0.5 ? S.now + Math.random() * Math.min(4, late) : S.now - late);
+    }
+    S.idx = Math.max(S.idx, end);
+    while (due.length && due[0].lands <= S.now) {
+      const a = due.shift(); if (arcs.slots[a.i] !== a) continue;
+      const strong = a.special ? 2.2 : 1;
+      curve(a, a.stop, v);
+      if (!turnedAway(a.e)) shield.land(); else shield.hit(v, KINDS[a.kind].color, a.lands, strong);
+      if (sound.on) { v2.copy(v).project(rig.cam); sound.hit(a.kind, v2.x * 0.8, strong); }
+    }
+
+    // sky for this moment
+    const s = sky(day.t0 + S.t * 1000);
+    dir(s.sunLat, s.sunLon, sun); dir(s.moonLat, s.moonLon, moon);
+    eu.uSun.value.copy(sun); eu.uTime.value = S.now; eu.uDrift.value = (0.6 + (day.t0 / 864e5 - 20808 + S.t / 86400) * 0.14) % (2 * Math.PI);
+    aurora.u.uSun.value.copy(sun); aurora.u.uNow.value = S.now; aurora.u.uGain.value = mix(1.0, 0.55, smooth(0, 1, S.lit || 0));
+    eu.uMoon.value.copy(moon).multiplyScalar(0.5 - 0.5 * sun.dot(moon));
+
+    tour.run(dt);
+    rig.update(dt, !rig.held && S.flow > 0.5 && !S.tour && !S.picked && performance.now() - rig.lastTouch > 4000);
+    shield.uniforms.uUp.value = Math.min(1, shield.uniforms.uUp.value + dt / 2.6);
+    shield.update(S.now, d);
+    eu.uFlash.value.set(shield.heat.x, shield.heat.y, shield.heat.z, 0.55);
+    arcs.update(S.now, film.w, film.h, film.w / W, rig.cam);
+
+    // the eye opens up over the night side
+    v.copy(rig.cam.position).normalize();
+    rig.cam.getWorldDirection(v2);
+    const lit = smooth(-0.35, 0.65, v.dot(sun) * 0.75 + 0.15 * v2.dot(sun));
+    S.lit = lit;
+    const expo = mix(2.3, 1.0, lit);
+    S.exposure += (expo - S.exposure) * (MANUAL && S.real < 0.1 ? 1 : 1 - Math.exp(-dt * 1.6));
+    film.final.uniforms.exposure.value = S.exposure;
+    eu.uNightGain.value = mix(1.0, 0.75, lit);
+    const gain = mix(0.62, 2.3, lit); arcs.u.uGain.value = gain; shield.uniforms.uGain.value = mix(0.75, 1.7, lit);
+    heavens.starMat.uniforms.gain.value = mix(1.0, 0.45, lit);
+    heavens.update(s, sun, moon, rig.cam, W / H, film.w / W, dt, S.exposure);
+
+    film.render(scene, rig.cam, S.real);
+
+    // labels that follow points on the globe
+    const label = (id, P, text) => {
+      const c = rig.cam.position, hid = v.copy(P).sub(c), L = hid.length(); hid.divideScalar(L);
+      const b = -c.dot(hid), near2 = c.lengthSq() - b * b, blocked = b > 0 && near2 < 0.9995 && b - Math.sqrt(1 - near2) < L - 0.004;
+      v2.copy(P).project(rig.cam);
+      hud.pin(id, (v2.x * 0.5 + 0.5) * W, (0.5 - v2.y * 0.5) * H, !blocked && v2.z < 1 && Math.abs(v2.x) < 1 && Math.abs(v2.y) < 1 && L < 3.6, text);
+    };
+    label('pin-server', v.copy(shield.S).multiplyScalar(1.004).clone());
+    const who = S.picked || (S.riding && S.now < S.riding.arc.t0 + 1.2 && S.riding.arc);
+    if (who) label('pin-from', who.A, who.e.city.name); else hud.pin('pin-from', 0, 0, false);
+    hud.tick(S.t, S.idx, S.real * 1000);
+  }
+
+  // keep it smooth: trade sharpness for speed when the card can't keep up
+  let last = 0, sum = 0, cnt = 0, settle = 0;
+  function loop(ts) {
+    requestAnimationFrame(loop);
+    const ms = ts - last; last = ts;
+    if (ms > 400) { frame(1 / 60); return; }
+    frame(Math.min(ms, 60) / 1000);
+    sum += ms; cnt++;
+    if (cnt >= 45) {
+      const avg = sum / cnt; sum = cnt = 0; S.ms = avg;
+      if (settle-- <= 0) {
+        if (avg > 21 && scale > 0.5) { scale = Math.max(0.5, scale * 0.86); settle = 2; size(); }
+        else if (avg < 11.5 && scale < 1) { scale = Math.min(1, scale * 1.08); settle = 4; size(); }
+      }
+    }
+  }
+
+  addEventListener('resize', size);
+  hud.show(); size(); state(); refill();
+  // open on the far side with the sun behind the Earth, then swing around
+  const open = sky(day.t0 + S.t * 1000);
+  Object.assign(rig.now, { lat: -open.sunLat - 4, lon: open.sunLon + 180 - 11, range: 2.5, tilt: 0, heading: -12 }); Object.assign(rig.want, rig.now);
+  if (Q.has('cam')) { const [lat, lon, range, tilt, heading] = Q.get('cam').split(',').map(Number); Object.assign(rig.now, { lat, lon, range, tilt: tilt || 0, heading: heading || 0 }); Object.assign(rig.want, rig.now); rig.userTilt = true; }
+  window.globe = { S, rig, arcs, shield, film, act, ride, frame, size, hud, renderer, tour, sound, eu, get day() { return day; }, get scale() { return scale; } };
+  if (WEB || location.protocol === 'file:' || window.GLOBE_PACK) hud.can({ live: false, files: false });   // WEB: set by tools/build.mjs
+  else fetch('api/about').then((r) => r.json()).then((a) => { hud.can({ live: a.live, files: a.geo }); if (Q.has('live') && a.live) goLive(); }).catch(() => hud.can({ live: false, files: false }));
+  frame(1 / 60);
+  document.getElementById('load').classList.add('done');
+  document.body.dataset.ready = '1';
+  if (!MANUAL) requestAnimationFrame((t) => { last = t; loop(t); });
+}
+main().catch((e) => { console.error(e); document.getElementById('loadmsg').textContent = 'Something went wrong while starting: ' + e.message; });

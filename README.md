@@ -1,0 +1,146 @@
+# Request Globe
+
+A realistic 3D Earth where every request to a web server flies in as an arc
+of light. Requests that get an answer land on the server. The ones that are
+turned away break on a shield.
+
+![A wave of attacks breaking on the shield, at night](docs/storm.jpg)
+
+It can play a made-up day, your own IIS, Apache or Nginx logs, or a
+server's log live. It runs on your own computer, and nothing from a log
+leaves it.
+
+*The pictures here show the made-up day. No real addresses are in it.*
+
+## Start it
+
+You need [Node.js](https://nodejs.org) 20 or newer, and a current browser.
+
+On Windows, double-click `Request Globe.cmd`. The first time, it downloads
+the parts it needs.
+
+Anywhere else:
+
+```
+npm install
+npm run build
+npm start
+```
+
+Then open http://127.0.0.1:8260/
+
+The made-up day works right away. Real logs need the city list first.
+
+## Get the city list
+
+To know where an address is, the globe looks it up in a list on your
+computer. The list is free and comes from DB-IP, who make a new one every
+month.
+
+1. Download "IP to City Lite" as CSV from
+   https://db-ip.com/db/download/ip-to-city-lite
+2. Run `npm run geo -- path/to/the-file.csv.gz`
+
+Places are approximate: the right country nearly always, the right city
+much less often. A VPN or cloud address shows where that service is, not
+where the person is. An address the list doesn't know is counted but gets
+no arc.
+
+## Choose what to play
+
+Use the Logs button, bottom right.
+
+- **Made-up day.** One pretend day at a small web server.
+- **Open log files.** IIS, Apache or Nginx access logs, plain or `.gz`, one
+  or many at once. You can also drag them onto the page.
+- **Live from your server.** Follows your server's log as it's written. It
+  opens on the last hour, catches up in about 30 seconds, then stays about
+  a minute behind, because IIS saves its log in batches.
+
+## The colors
+
+They show what the visitor was after, not what the server answered.
+
+- **Blue, Served.** An ordinary request that got an answer.
+- **White, Not found.** An ordinary request that missed, such as an old
+  link. Real logs call this Errors.
+- **Amber, Probe.** Looking for passwords, logins or weak spots. Most
+  probes get a 404 too.
+- **Red, Attack.** Trying a known hole, or looking for a back door.
+- **Violet, NemesIIS.** Suspected NemesIIS, which hides program code in the
+  address to make a Windows web server run it.
+
+The sorting goes by patterns in the address that was asked for, so treat it
+as a good guess. "Got a page back" means the server answered with
+something. It doesn't mean anyone got in.
+
+![Suspected NemesIIS requests, with one of them opened](docs/nemesiis.jpg)
+
+## Controls
+
+- **Drag** to turn the Earth, **wheel or pinch** to move in and out, and
+  **right-drag** to tilt.
+- **Click an arc** to see who sent it and what it was after. Then try
+  "Ride along".
+- **Click or drag the timeline** to jump. Click a name to go to that wave.
+- **Click a count** at the top left to hide or show that kind of request.
+- **Space** pauses, and the **arrow keys** step back or forward.
+- **T** lets the camera fly itself, **U** switches between UTC and local
+  time, and **H** hides everything but the Earth.
+
+## Set up live
+
+Copy `live.example.json` to `live.json` and fill in:
+
+- `logs`: the folder your server writes its log to. You can list more than
+  one. The globe only ever reads it.
+- `clock`: optional, and only on Windows. The server's name or address on
+  your network. The globe asks how far off that server's clock is, so it
+  can keep up with the log. Times on screen are always the log's own.
+
+## Privacy
+
+The page loads nothing from the internet, and the little server behind it
+answers your own computer only. The server on the globe sits in the Mojave
+Desert, not at a real address.
+
+`live.json`, the `geo` folder and `*.log` files are ignored by git, so they
+don't end up in a repository by accident.
+
+## What's real
+
+The sun, moon and stars are where they would be at the time on the clock,
+so day and night fall in the right places. The clouds are a real satellite
+photo from 24 September 2023, patched with another where the sun glared off
+the sea. The northern lights and the lightning are made up.
+
+## Change the code
+
+`npm run build` after any change. Two options for `node tools/build.mjs`:
+
+- `--single` also makes one-file copies of the made-up day that open with a
+  double-click.
+- `--web --about=https://example.com/about` makes `dist-web`, a copy for a
+  website. It plays the made-up day only and can't open a log.
+
+The 3D drawing is in `src`, with one file per part: `earth.js`,
+`atmosphere.js`, `sky.js`, `aurora.js`, `arcs.js`, `shield.js` and
+`post.js`. Logs are read and sorted in `logs.js`.
+
+## Credits
+
+- Land, sea and city lights: NASA Earth Observatory (Blue Marble, Black
+  Marble)
+- Clouds and close-up photos: NASA GIBS (VIIRS on NOAA-20 and Suomi NPP)
+- Milky Way and Moon: NASA Scientific Visualization Studio
+- Mountains: Terrain Tiles on AWS (Mapzen / Tilezen)
+- Stars: [d3-celestial](https://github.com/ofrohn/d3-celestial)
+- 3D drawing: [three.js](https://threejs.org)
+- Fonts: B612 and IBM Plex Mono
+- Places: [IP Geolocation by DB-IP](https://db-ip.com), CC BY 4.0
+
+The full terms are in `NOTICES.txt`.
+
+## License
+
+MIT. See `LICENSE`.

@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#000">
+<title>Request Globe</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='17' r='12' fill='%231d4f8f'/%3E%3Cpath d='M3 9Q14-2 24 12' fill='none' stroke='%23ff5566' stroke-width='3' stroke-linecap='round'/%3E%3C/svg%3E">
+<!--HEAD-->
+<style>/*CSS*/</style>
+</head>
+<body>
+<canvas id="gl" aria-label="A 3D Earth with web requests arriving as arcs of light"></canvas>
+
+<div id="load"><b>Request Globe</b><span id="loadmsg">Loading satellite imagery</span><i><u id="loadbar"></u></i></div>
+
+<div id="pins">
+  <div class="pin" id="pin-server"><span>The server</span></div>
+  <div class="pin" id="pin-from"><span></span></div>
+</div>
+
+<div id="hud" hidden>
+  <header>
+    <h1>Request Globe</h1>
+    <p id="sub"></p>
+  </header>
+  <div id="clock"><b id="time">00:00</b><span id="date"></span>
+    <div id="zone" role="group" aria-label="Time zone"><button data-z="utc">UTC</button><button data-z="local">Local</button></div></div>
+  <div id="tally" role="group" aria-label="Show or hide each kind of request"></div>
+  <ol id="feed" aria-hidden="true"></ol>
+  <div id="note" role="status"></div>
+  <div id="say" role="status"></div>
+
+  <div id="menu" role="menu" hidden>
+    <button role="menuitemradio" id="m-demo">Made-up day</button>
+    <button role="menuitemradio" id="m-file">Open log files&hellip;</button>
+    <button role="menuitemradio" id="m-live">Live from your server</button>
+    <p id="m-why" hidden></p>
+    <p id="m-about">Reads IIS, Apache and Nginx logs. They stay on this PC, and so do the addresses in them. <a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a></p>
+    <input type="file" id="file" multiple accept=".log,.txt,.gz,.1,.old" hidden>
+  </div>
+
+  <section id="card" hidden aria-live="polite">
+    <button id="close" aria-label="Close">&#10005;</button>
+    <p id="c-line"><code id="c-path"></code><b id="c-status"></b></p>
+    <p id="c-why"></p>
+    <dl id="c-facts"></dl>
+    <button id="ride">Ride along</button>
+  </section>
+
+  <footer>
+    <button id="play" aria-label="Pause"></button>
+    <div id="line"><canvas id="bars"></canvas><div id="names"></div><div id="head"></div></div>
+    <div id="keys">
+      <button id="speed" title="How fast the day runs"></button>
+      <button id="logs" aria-haspopup="menu" aria-expanded="false" title="Choose which log to play">Logs</button>
+      <a id="about" href="/*ABOUT*/" hidden>About</a>
+      <button id="tour" aria-pressed="true" title="Let the camera fly itself">Tour</button>
+      <button id="sound" aria-pressed="false" title="Turn sound on or off">Sound</button>
+      <button id="clean" title="Hide the controls (H)">Hide</button>
+    </div>
+  </footer>
+</div>
+<!--JS-->
+</body>
+</html>

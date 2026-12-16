@@ -1,0 +1,255 @@
+// Requests in flight. Each one is a slot in a ring buffer; the graphics
+// card works out where its light is from the launch time alone, so
+// thousands of them cost the processor almost nothing.
+import * as THREE from 'three';
+import { KINDS, turnedAway } from './traffic.js';
+import { clamp } from './geo.js';
+
+const V3 = THREE.Vector3;
+const a = new V3(), b = new V3();
+
+export function curve(arc, t, out = new V3()) {
+  const { A, B, ang, lift } = arc;
+  const s = Math.sin(ang) || 1e-6;
+  const k = Math.sin((1 - t) * ang) / s, m = Math.sin(t * ang) / s;
+  out.set(A.x * k + B.x * m, A.y * k + B.y * m, A.z * k + B.z * m).normalize();
+  return out.multiplyScalar(1 + lift * Math.pow(4 * t * (1 - t), 0.85));
+}
+
+const CURVE = /* glsl */`
+uniform float uNow;
+attribute vec3 iA, iB, iCol;
+attribute vec4 iP;       // launch time, seconds in flight, where it stops, lift
+attribute vec2 iQ;       // random, kind
+vec3 along(float t) {
+  t = clamp(t, 0.0, 1.0);
+  float c = clamp(dot(iA, iB), -1.0, 1.0), ang = acos(c), s = max(sin(ang), 1e-5);
+  vec3 d = normalize(iA * sin((1.0 - t) * ang) / s + iB * sin(t * ang) / s);
+  return d * (1.0 + iP.w * pow(max(4.0 * t * (1.0 - t), 0.0), 0.85));
+}
+float headAt() { float x = (uNow - iP.x) / iP.y; return x; }
+`;
+
+export class Arcs {
+  constructor(quality) {
+    const N = this.N = quality.high ? 1400 : 600;
+    this.slots = new Array(N).fill(null);
+    this.next = 0;
+    this.attr = {
+      iA: new THREE.InstancedBufferAttribute(new Float32Array(N * 3), 3),
+      iB: new THREE.InstancedBufferAttribute(new Float32Array(N * 3), 3),
+      iCol: new THREE.InstancedBufferAttribute(new Float32Array(N * 3), 3),
+      iP: new THREE.InstancedBufferAttribute(new Float32Array(N * 4).fill(-1e6), 4),
+      iQ: new THREE.InstancedBufferAttribute(new Float32Array(N * 2), 2),
+    };
+    for (const k in this.attr) this.attr[k].setUsage(THREE.DynamicDrawUsage);
+    this.u = {
+      uNow: { value: 0 }, uPx: { value: new THREE.Vector2() }, uDpr: { value: 1 }, uPick: { value: -1 },
+      uServer: { value: new V3() }, uDim: { value: 1 }, uCam: { value: new V3() }, uGain: { value: 1 },
+    };
+    this.dirty = new Set();
+    this.group = new THREE.Group();
+    this.group.add(this.ribbons(quality), this.heads(), this.sparks(quality), this.pings());
+  }
+
+  inst(geo) {
+    const g = new THREE.InstancedBufferGeometry();
+    g.index = geo.index;
+    for (const k in geo.attributes) g.setAttribute(k, geo.attributes[k]);
+    for (const k in this.attr) g.setAttribute(k, this.attr[k]);
+    g.instanceCount = this.N;
+    return g;
+  }
+  mesh(geo, vertexShader, fragmentShader, extra = {}) {
+    const m = new THREE.Mesh(this.inst(geo), new THREE.ShaderMaterial({
+      uniforms: this.u, vertexShader, fragmentShader, transparent: true, depthWrite: false,
+      blending: THREE.AdditiveBlending, side: THREE.DoubleSide, ...extra }));
+    m.frustumCulled = false; m.renderOrder = 5;
+    return m;
+  }
+
+  ribbons(quality) {
+    const S = quality.high ? 56 : 36, pos = [], idx = [];
+    for (let i = 0; i <= S; i++) pos.push(i / S, -1, 0, i / S, 1, 0);
+    for (let i = 0; i < S; i++) { const k = i * 2; idx.push(k, k + 1, k + 2, k + 2, k + 1, k + 3); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx);
+    return this.mesh(g, /* glsl */`
+      ${CURVE}
+      uniform vec2 uPx; uniform float uDpr, uPick;
+      varying vec4 vC; varying float vV;
+      const float TAIL = 0.62;
+      void main() {
+        float h = headAt(), picked = abs(float(gl_InstanceID) - uPick) < 0.5 ? 1.0 : 0.0;
+        if (h < 0.0 || h > iP.z + TAIL + 0.02) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); vC = vec4(0.0); vV = 0.0; return; }
+        float lo = picked > 0.5 ? 0.0 : max(0.0, h - TAIL), hi = min(h, iP.z);
+        float s = position.x; s = 1.0 - (1.0 - s) * (1.0 - s) * mix(1.0, 0.6, s);   // more points near the head
+        float t = mix(lo, hi, s);
+        vec3 p = along(t), q = along(t + 0.004), o = along(t - 0.004);
+        vec4 c = projectionMatrix * viewMatrix * vec4(p, 1.0);
+        vec4 c1 = projectionMatrix * viewMatrix * vec4(q, 1.0), c0 = projectionMatrix * viewMatrix * vec4(o, 1.0);
+        vec2 d = (c1.xy / max(c1.w, 1e-4) - c0.xy / max(c0.w, 1e-4)) * uPx;
+        d = length(d) > 1e-5 ? normalize(d) : vec2(1.0, 0.0);
+        float back = (h - t) / TAIL;
+        float w = clamp(5.2 / c.w, 2.2, 11.0) * uDpr * mix(0.55, 1.0, exp(-back * 3.0)) * (1.0 + picked * 0.5);
+        c.xy += vec2(-d.y, d.x) * position.y * w / uPx * c.w;
+        gl_Position = c;
+        float fall = exp(-back * 5.2) * 1.0 + exp(-back * 1.7) * 0.16;
+        fall *= smoothstep(1.0, 0.75, back) * smoothstep(0.0, 0.03, t + 0.01);
+        float a = fall * 1.75 + picked * 0.9;
+        vC = vec4(iCol, a * (iQ.y > 2.5 ? 1.25 : iQ.y < 0.5 ? 0.80 : 1.0));
+        vV = position.y;
+      }`, /* glsl */`
+      varying vec4 vC; varying float vV; uniform float uDim, uGain;
+      void main() {
+        float core = exp(-vV * vV * 22.0), halo = exp(-vV * vV * 4.5) * smoothstep(1.0, 0.6, abs(vV)) * 0.16;
+        vec3 c = vC.rgb * (core + halo) + vec3(0.8) * core * core * smoothstep(1.2, 3.0, vC.a) * 0.35;
+        gl_FragColor = vec4(c * vC.a * uDim * uGain, 1.0);
+      }`);
+  }
+
+  heads() {
+    return this.mesh(new THREE.PlaneGeometry(2, 2), /* glsl */`
+      ${CURVE}
+      uniform vec2 uPx; uniform float uDpr, uPick; varying vec2 vU; varying vec3 vC;
+      void main() {
+        float h = headAt(); vU = position.xy; vC = vec3(0.0);
+        if (h < 0.0 || h > iP.z) { gl_Position = vec4(2.0, 2.0, 2.0, 1.0); return; }
+        vec4 c = projectionMatrix * viewMatrix * vec4(along(h), 1.0);
+        float w = clamp(24.0 / c.w, 7.0, 42.0) * uDpr;
+        c.xy += position.xy * w / uPx * c.w; gl_Position = c;
+        vC = mix(iCol, vec3(1.0), 0.25) * smoothstep(0.0, 0.05, h) * (iQ.y > 2.5 ? 1.3 : 1.0);
+      }`, /* glsl */`
+      varying vec2 vU; varying vec3 vC; uniform float uDim, uGain;
+      void main() {
+        float r = length(vU); if (r > 1.0) discard;
+        float g = exp(-r * r * 60.0) * 5.0 + exp(-r * r * 9.0) * 0.30 * smoothstep(1.0, 0.5, r);
+        gl_FragColor = vec4(vC * g * uDim * uGain, 1.0);
+      }`);
+  }
+
+  // what is left when a request breaks on the shield
+  sparks(quality) {
+    const K = quality.high ? 18 : 9, pos = [], k = [], idx = [];
+    for (let i = 0; i < K; i++) { pos.push(-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0); for (let j = 0; j < 4; j++) k.push(i); const o = i * 4; idx.push(o, o + 1, o + 2, o, o + 2, o + 3); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('k', new THREE.Float32BufferAttribute(k, 1)); g.setIndex(idx);
+    return this.mesh(g, /* glsl */`
+      ${CURVE}
+      attribute float k; uniform vec2 uPx; uniform float uDpr; uniform vec3 uServer;
+      varying vec2 vU; varying vec3 vC;
+      float r1(float n) { return fract(sin(n * 127.1 + iQ.x * 311.7) * 43758.5453); }
+      void main() {
+        vU = position.xy; vC = vec3(0.0); gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        float age = uNow - iP.x - iP.y * iP.z, life = 0.45 + 0.75 * r1(k + 3.0);
+        if (iP.z > 0.995 || age < 0.0 || age > life) return;
+        vec3 hit = along(iP.z), n = normalize(hit - uServer);
+        vec3 t1 = normalize(cross(n, vec3(0.31, 0.9, 0.2))), t2 = cross(n, t1);
+        float an = r1(k) * 6.2831853, sp = (0.03 + 0.16 * r1(k + 9.0) * r1(k + 5.0)), out_ = 0.15 + 0.9 * r1(k + 17.0);
+        vec3 v = (t1 * cos(an) + t2 * sin(an)) * sp + n * sp * out_;
+        float drag = (1.0 - exp(-age * 3.2)) / 3.2;
+        vec3 p = hit + v * drag * 1.9 - normalize(hit) * age * age * 0.020;
+        vec3 pv = p + v * 0.035 * exp(-age * 3.2);
+        vec4 c = projectionMatrix * viewMatrix * vec4(p, 1.0), c2 = projectionMatrix * viewMatrix * vec4(pv, 1.0);
+        vec2 d = (c2.xy / max(c2.w, 1e-4) - c.xy / max(c.w, 1e-4)) * uPx; float L = length(d); d = L > 1e-5 ? d / L : vec2(1.0, 0.0);
+        float w = clamp(2.6 / c.w, 1.1, 4.2) * uDpr;
+        c.xy += (d * position.x * (w + L * 0.6) + vec2(-d.y, d.x) * position.y * w) / uPx * c.w;
+        gl_Position = c;
+        float f = 1.0 - age / life;
+        vC = mix(iCol, vec3(1.0, 0.8, 0.5), 0.25 * f) * f * f * 5.0;
+      }`, /* glsl */`
+      varying vec2 vU; varying vec3 vC; uniform float uDim, uGain;
+      void main() { float r = dot(vU, vU); if (r > 1.0) discard; gl_FragColor = vec4(vC * exp(-r * 3.2) * uDim * uGain, 1.0); }`);
+  }
+
+  // a ring on the ground where it set off, and one where it lands
+  pings() {
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0, -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1], 3));
+    g.setIndex([0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7]);
+    return this.mesh(g, /* glsl */`
+      ${CURVE}
+      varying vec2 vU; varying vec4 vC;
+      void main() {
+        vU = position.xy; vC = vec4(0.0); gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+        float land = position.z, age = uNow - iP.x - land * iP.y * iP.z;
+        if (age < 0.0 || age > 1.3 || (land > 0.5 && iP.z < 0.995)) return;
+        vec3 n = land > 0.5 ? iB : iA, e = normalize(cross(vec3(0.0, 1.0, 0.0), n)), m = cross(n, e);
+        float s = land > 0.5 ? 0.045 : 0.022;
+        vec3 p = n * 1.0035 + (e * position.x + m * position.y) * s;
+        gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+        vC = vec4(iCol, age / 1.3);
+      }`, /* glsl */`
+      varying vec2 vU; varying vec4 vC; uniform float uDim, uGain;
+      void main() {
+        float r = length(vU), a = vC.a, R = 1.0 - pow(max(1.0 - a, 0.0), 2.4);
+        float k = (r - R * 0.9) * 16.0, ring = exp(-k * k), dot_ = exp(-r * r * 160.0) * 2.0;
+        gl_FragColor = vec4(vC.rgb * (ring * 1.1 + dot_) * (1.0 - a) * (1.0 - a) * uDim * uGain, 1.0);
+      }`);
+  }
+
+  // Launch one. Returns the arc, with the moment it will arrive.
+  launch(e, A, B, now, shieldR, opt = {}) {
+    const i = this.next; this.next = (i + 1) % this.N;
+    const seed = e.seed, ang = Math.acos(clamp(A.dot(B), -1, 1));
+    const lift = (opt.lift ?? (0.035 + 0.30 * Math.pow(ang / Math.PI, 0.9) * (0.75 + 0.5 * seed)));
+    // spread starts a little, so a busy city looks like a place, not a point
+    const j = 0.008;
+    const start = A.clone().add(a.set(((seed * 91.7) % 1) - 0.5, ((seed * 57.3) % 1) - 0.5, ((seed * 23.9) % 1) - 0.5).multiplyScalar(j)).normalize();
+    const arc = { e, A: start, B: B.clone(), ang: Math.acos(clamp(start.dot(B), -1, 1)), lift, i, kind: e.kind };
+    arc.dur = opt.dur ?? (1.15 + 1.35 * ang / Math.PI) * (0.9 + 0.25 * ((seed * 7.7) % 1));
+    arc.stop = 1;
+    if (turnedAway(e)) {                    // it ends at the shield
+      let lo = 0.3, hi = 1;
+      for (let k = 0; k < 18; k++) { const m = (lo + hi) / 2; curve(arc, m, b); if (b.distanceTo(B) > shieldR) lo = m; else hi = m; }
+      arc.stop = hi;
+      if (curve(arc, 0.3, b).distanceTo(B) < shieldR) arc.stop = 0.99;
+    }
+    arc.t0 = opt.t0 ?? now; arc.lands = arc.t0 + arc.dur * arc.stop;
+    const c = KINDS[e.kind].color, at = this.attr;
+    at.iA.setXYZ(i, start.x, start.y, start.z); at.iB.setXYZ(i, B.x, B.y, B.z); at.iCol.setXYZ(i, c[0], c[1], c[2]);
+    at.iP.setXYZW(i, arc.t0, arc.dur, arc.stop, lift); at.iQ.setXY(i, seed, e.kind);
+    this.slots[i] = arc; this.dirty.add(i);
+    return arc;
+  }
+  clear() {
+    this.slots.fill(null); this.attr.iP.array.fill(-1e6);
+    for (const k in this.attr) { this.attr[k].clearUpdateRanges(); this.attr[k].needsUpdate = true; }
+    this.dirty.clear(); this.u.uPick.value = -1;
+  }
+  update(now, w, h, dpr, camera) {
+    this.u.uNow.value = now; this.u.uPx.value.set(w / 2, h / 2); this.u.uDpr.value = dpr;
+    if (this.dirty.size) {
+      for (const k in this.attr) {
+        const at = this.attr[k]; at.clearUpdateRanges();
+        if (this.dirty.size < 64) for (const i of this.dirty) at.addUpdateRange(i * at.itemSize, at.itemSize);
+        at.needsUpdate = true;
+      }
+      this.dirty.clear();
+    }
+  }
+  alive(now) { let n = 0; for (const s of this.slots) if (s && now >= s.t0 && now < s.t0 + s.dur * (s.stop + 0.6)) n++; return n; }
+
+  // the request nearest a tap, within reach of a fingertip
+  pick(x, y, w, h, camera, now, reach) {
+    let best = null, bd = reach;
+    const p = new V3(), eye = camera.position;
+    for (const s of this.slots) {
+      if (!s) continue;
+      const head = (now - s.t0) / s.dur;
+      if (head < 0 || head > s.stop + 0.45) continue;
+      for (let k = 0; k < 14; k++) {
+        const t = Math.min(head, s.stop) - k * 0.035; if (t < 0) break;
+        curve(s, t, p);
+        // skip what the Earth is hiding
+        const d = b.copy(p).sub(eye), L = d.length(); d.divideScalar(L);
+        const m = -eye.dot(d), near2 = eye.lengthSq() - m * m;
+        if (m > 0 && near2 < 0.998 && m - Math.sqrt(1 - near2) < L) continue;
+        p.project(camera);
+        const dd = Math.hypot((p.x * 0.5 + 0.5) * w - x, (0.5 - p.y * 0.5) * h - y) + k * 0.8;
+        if (dd < bd) { bd = dd; best = s; }
+      }
+    }
+    return best;
+  }
+}

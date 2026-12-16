@@ -1,0 +1,26 @@
+{
+  "name": "request-globe",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Web server requests as arcs of light on a realistic Earth",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node tools/build.mjs",
+    "start": "node tools/serve.mjs",
+    "geo": "node --max-old-space-size=6000 tools/geo.cjs"
+  },
+  "dependencies": {
+    "@fontsource/b612": "^5.3.1",
+    "@fontsource/ibm-plex-mono": "^5.3.2",
+    "d3-celestial": "^0.7.35",
+    "esbuild": "^0.28.2",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "puppeteer-core": "^26.2.0"
+  }
+}
