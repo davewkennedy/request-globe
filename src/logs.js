@@ -3,7 +3,7 @@
 //
 // Log lines are written by strangers. Nothing from one is ever used as HTML:
 // it only reaches the page as plain text (see hud.js).
-import { OK, GONE, PROBE, ATTACK, NEMESIS, buildDay, turnedAway } from './traffic.js';
+import { OK, GONE, PROBE, ATTACK, NEMESIS, buildDay, firstAfter, turnedAway } from './traffic.js';
 import { SERVER } from './traffic.js';
 
 // ---- where an address is -------------------------------------------------
@@ -128,7 +128,10 @@ export class Reader {
   line(l) {
     if (!l) return null;
     if (l.charCodeAt(0) === 35) {                       // "#": IIS header lines
-      if (l.startsWith('#Fields:')) { const f = l.slice(8).trim().split(/\s+/); this.f = Object.fromEntries(f.map((x, i) => [x.toLowerCase(), i])); this.w = f.length; }
+      if (l.startsWith('#Fields:')) {
+        const f = l.slice(8).trim().toLowerCase().split(/\s+/), has = (x) => f.includes(x); this.f = Object.fromEntries(f.map((x, i) => [x, i])); this.w = f.length;
+        this.web = has('c-ip') && has('sc-status') && (has('cs-uri-stem') || has('cs-uri')) && !has('x-session') && !has('x-fullpath');     // the last two mean FTP
+      }
       return null;
     }
     let ms, ip, m, p, status, ua = '';
@@ -137,7 +140,7 @@ export class Reader {
       if (c.length < this.w) { this.bad++; return null; }
       ms = Date.parse(`${c[f.date]}T${c[f.time]}Z`);
       ip = c[f['x-forwarded-for']] && c[f['x-forwarded-for']] !== '-' ? c[f['x-forwarded-for']].split(/,|\+/)[0] : c[f['c-ip']];
-      m = c[f['cs-method']]; p = c[f['cs-uri-stem']] || '-';
+      m = c[f['cs-method']]; p = c[f['cs-uri-stem'] ?? f['cs-uri']] || '-';
       const q = c[f['cs-uri-query']]; if (q && q !== '-') p += '?' + q;
       status = +c[f['sc-status']]; ua = (c[f['cs(user-agent)']] || '-').replace(/\+/g, ' ');
     } else {
@@ -151,36 +154,136 @@ export class Reader {
     const { kind, q } = classify(m, p, status, ua), city = locate(ip);
     if (!city) this.lost++;
     this.n++;
-    return { ms, city, q, kind, status, ip: one(ip), ua: one(ua === '-' ? 'No name given' : ua.length > 220 ? ua.slice(0, 220) + '…' : ua), wave: null, seed: Math.random() };
+    return { ms, city, q, kind, status, ip: one(ip), ua: one(ua === '-' ? 'No name given' : ua.length > 220 ? ua.slice(0, 220) + '…' : ua), wave: null, seed: Math.random(), t: 0 };
   }
 }
 
-export async function readFiles(files, tell) {
-  await loadGeo();
-  const rd = new Reader(), ev = [], list = [...files].sort((a, b) => a.name.localeCompare(b.name));
-  const total = list.reduce((s, f) => s + f.size, 0); let done = 0;
-  if (total > 700e6) throw plain('That is more than it can hold at once. Try up to 700 MB at a time.');
-  for (const f of list) {
-    rd.f = null;
-    let s = f.stream().pipeThrough(new TransformStream({ transform(c, k) { done += c.length; k.enqueue(c); } }));
-    if (/\.gz$/i.test(f.name)) s = s.pipeThrough(new DecompressionStream('gzip'));
-    const r = s.pipeThrough(new TextDecoderStream()).getReader();
-    let rest = '', at = performance.now();
-    for (;;) {
-      const { value, done: end } = await r.read();
-      const t = rest + (value || ''), lines = t.split('\n');
-      rest = end ? '' : lines.pop();
-      for (const l of lines) { const e = rd.line(l.endsWith('\r') ? l.slice(0, -1) : l); if (e) ev.push(e); }
-      if (performance.now() - at > 60) { tell(`Reading ${Math.round(done / total * 100)}%: ${ev.length.toLocaleString('en-US')} requests`); await new Promise((q) => setTimeout(q, 0)); at = performance.now(); }
-      if (end) break;
+// ---- finding the logs -----------------------------------------------------------
+// A source is { name, get }. get() opens the file afresh, because a log that is
+// still being written can't be read from a copy of itself opened earlier.
+const OTHER = /\.(html?|css|m?js|ts|json|xml|ya?ml|md|csv|tsv|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|webp|svg|ico|bmp|tiff?|mp[34]|mov|avi|mkv|wav|woff2?|ttf|otf|zip|7z|rar|tar|tgz|bz2|xz|cab|iso|exe|dll|msi|sys|pdb|lnk|bat|cmd|ps1|sh|py|cs|cpp|h|java|php\d?|aspx?|ashx|config|ini|sql|[ml]df|bak|db|sqlite\d?|etl|evtx?|blg|dmp|dat|bin)$/i;
+const num = (n) => n.toLocaleString('en-US'), some = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
+const pause = (ms) => new Promise((r) => setTimeout(r, ms));
+
+export const fromFiles = (list, folder) => [...list].filter((f) => !folder || !OTHER.test(f.name)).map((f) => ({ name: f.name, get: () => f }));
+
+// everything in a folder, however deep
+export async function fromFolder(dir, tell) {
+  const out = []; let at = 0;
+  const walk = async (d) => {
+    for await (const h of d.values()) {
+      if (performance.now() - at > 100) { at = performance.now(); tell(`Reading the folder: ${some(out.length, 'file', 'files')} so far`); }
+      if (h.kind === 'directory') { try { await walk(h); } catch { /* not allowed in there */ } }
+      else if (!OTHER.test(h.name)) out.push({ name: h.name, get: () => h.getFile() });
     }
+  };
+  await walk(dir);
+  return out;
+}
+
+// what was dropped on the page: files, folders, or both
+export async function fromDrop(entries, tell) {
+  const out = []; let at = 0;
+  const walk = async (e, top) => {
+    if (e.isFile) { if (top || !OTHER.test(e.name)) out.push({ name: e.name, get: () => new Promise((y, n) => e.file(y, n)) }); return; }
+    const r = e.createReader();                    // hands them over a hundred at a time
+    for (;;) {
+      const list = await new Promise((y) => r.readEntries(y, () => y([]))); if (!list.length) return;
+      if (performance.now() - at > 100) { at = performance.now(); tell(`Reading the folder: ${some(out.length, 'file', 'files')} so far`); }
+      for (const x of list) await walk(x, false);
+    }
+  };
+  for (const e of entries) await walk(e, true);
+  return out;
+}
+
+// The first part of a file: is it a web log, when does it start, and what
+// does it start with? Null means it's something else.
+async function peek(s) {
+  const f = await s.get(), gz = /\.gz$/i.test(s.name), most = 65536, t = new TextDecoder(); let text = '';
+  let bytes = f.slice(0, most).stream(); if (gz) bytes = bytes.pipeThrough(new DecompressionStream('gzip'));
+  const r = bytes.getReader();
+  try { for (;;) { const { value, done } = await r.read(); if (done) break; text += t.decode(value, { stream: true }); if (text.length > most) { r.cancel().catch(() => {}); break; } } }
+  catch (e) { if (!gz || e instanceof DOMException) throw e; /* a zip cut short, so what came out will do, or no zip at all */ }
+  const lines = text.split(/\r?\n/), rd = new Reader(), start = []; if (lines.length > 1 && f.size > most) lines.pop();
+  let ms = 0, n = 0;
+  for (const l of lines) {
+    if (!l || l.charCodeAt(0) === 35) { rd.line(l); continue; }
+    if (start.length < 6) start.push(l);
+    if (!ms) { const e = rd.line(l); if (e) ms = e.ms; }
+    if ((ms && start.length === 6) || ++n > 400) break;
   }
-  if (!ev.length) throw plain(rd.bad ? "Couldn't find any requests in there. It reads IIS, Apache and Nginx access logs." : 'That file has no requests in it.');
+  if (rd.f ? !rd.web : !ms && f.size) return null;
+  const size = gz && f.size > 4 ? new DataView(await f.slice(-4).arrayBuffer()).getUint32(0, true) : f.size;     // once unzipped
+  return { s, ms, gz, size, key: start.join('\n') };
+}
+
+async function* chunks(f, gz) {
+  if (!gz && f.size < 8e6) { yield await f.text(); return; }
+  let s = f.stream(); if (gz) s = s.pipeThrough(new DecompressionStream('gzip'));
+  const r = s.pipeThrough(new TextDecoderStream()).getReader();
+  for (;;) { const { value, done } = await r.read(); if (done) return; yield value; }
+}
+
+const MOST = 3e6;                                  // requests it can hold and still run smoothly
+
+export async function readLogs(sources, tell, folder) {
+  await loadGeo();
+  const rd = new Reader(); let logs = [], other = 0, busy = 0, at = 0;
+  const now = () => performance.now();
+
+  // a quick look at each, a dozen at a time
+  let next = 0, looked = 0;
+  await Promise.all(Array.from({ length: 12 }, async () => {
+    while (next < sources.length) {
+      const s = sources[next++]; let l = null;
+      try { l = await peek(s); if (l) logs.push(l); else other++; } catch { busy++; }
+      looked++; if (sources.length > 20 && now() - at > 100) { at = now(); tell(`Reading: checked ${num(looked)} of ${num(sources.length)} files`); }
+    }
+  }));
+  const found = logs.length;
+  // the same log twice, perhaps once zipped, counts once: keep the longer one
+  const firsts = new Map(); let copies = 0;
+  for (const l of logs) { if (!l.key) continue; const was = firsts.get(l.key); if (was) copies++; if (!was || l.size > was.size) firsts.set(l.key, l); }
+  logs = [...firsts.values()].sort((a, b) => b.ms - a.ms);       // newest first, in case they don't all fit
+
+  const total = logs.reduce((n, l) => n + l.size, 0) || 1, parts = []; let n = 0, done = 0, used = 0;
+  const breathe = async () => { tell(`Reading ${Math.min(99, Math.round(done / total * 100))}%: ${num(n)} requests`); await pause(0); at = now(); };
+  const read = async (l) => {
+    const ev = [], f = await l.s.get(); let rest = '', k = 0; rd.f = null;
+    for await (const c of chunks(f, l.gz)) {
+      const lines = (rest + c).split('\n'), step = c.length / lines.length; rest = lines.pop();
+      for (const x of lines) {
+        const e = rd.line(x.charCodeAt(x.length - 1) === 13 ? x.slice(0, -1) : x); if (e) { ev.push(e); n++; }
+        done += step; if (!(++k & 127) && now() - at > 50) await breathe();
+      }
+    }
+    if (rest) { const e = rd.line(rest.replace(/\r$/, '')); if (e) { ev.push(e); n++; } }
+    return ev;
+  };
+  for (const l of logs) {
+    if (n >= MOST) break;
+    for (let go = 1; ; go++) {                     // a log in use can refuse once
+      const was = n, upTo = done;
+      try { parts.push(await read(l)); used++; break; } catch { n = was; done = upTo; if (go === 3) { busy++; break; } await pause(250); }
+    }
+    if (now() - at > 50) await breathe();
+  }
+  const ev = []; for (const p of parts.reverse()) for (const e of p) ev.push(e);
+  if (!ev.length) {
+    const what = 'It reads IIS, Apache and Nginx access logs.';
+    throw plain(busy ? `Couldn't read ${busy === 1 ? 'that file' : 'those files'}. Something else may have ${busy === 1 ? 'it' : 'them'} open.` : folder && !found ? `Couldn't find any web logs in that folder. ${what}` : found && !rd.bad ? `${sources.length === 1 ? 'That file has' : 'Those files have'} no requests in ${sources.length === 1 ? 'it' : 'them'}.` : `Couldn't find any requests in there. ${what}`);
+  }
   let a = Infinity, b = -Infinity; for (const e of ev) { if (e.ms < a) a = e.ms; if (e.ms > b) b = e.ms; }
-  const pad = Math.max(30e3, (b - a) * 0.004), t0 = a - pad;
-  const what = list.length === 1 ? list[0].name : `${list.length} log files`;
-  const day = toDay(ev, t0, (b - t0 + pad) / 1000, `${what}: ${ev.length.toLocaleString('en-US')} requests`);
-  day.lost = rd.lost; day.bad = rd.bad;
+  const pad = Math.min(7200e3, Math.max(30e3, (b - a) * 0.004)), t0 = a - pad;
+  const what = used === 1 ? logs[0].s.name : `${num(used)} log files`;
+  tell('Reading: putting it in order'); await pause(0);
+  const day = toDay(ev, t0, (b - t0 + pad) / 1000, `${what}: ${some(ev.length, 'request', 'requests')}`), notes = [];
+  if (used + busy < logs.length) notes.push(`That's more than it can hold at once, so this is the newest part, from ${new Intl.DateTimeFormat('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' }).format(a)} on.`);
+  if (busy) notes.push(`${some(busy, 'file', 'files')} couldn't be read.`);
+  if (folder && other + copies) notes.push(`Left out ${[other && some(other, "file that isn't a web log", "files that aren't web logs"), copies && some(copies, 'copy', 'copies')].filter(Boolean).join(' and ')}.`);
+  if (rd.lost) notes.push(`${some(rd.lost, 'request', 'requests')} came from places the database doesn't know. They count, but have no arc.`);
+  Object.assign(day, { lost: rd.lost, bad: rd.bad, folder: !!folder, other, copies, busy, note: notes.slice(0, 2).join(' ') });
   return day;
 }
 
@@ -194,43 +297,51 @@ export function toDay(ev, t0, span, label) {
   for (const e of ev) if (e.kind === GONE && tries.get(e.ip) >= 5) { e.kind = PROBE; e.q = swept(e.q); }
   for (const e of ev) e.t = (e.ms - t0) / 1000;
   ev.sort((x, y) => x.t - y.t);
-  return buildDay(ev, { t0, span, label, real: true, waves: findWaves(ev, span) });
+  return buildDay(ev, { t0, span, label, real: true, waves: findWaves(ev, 0, span), look: (from, to) => findWaves(ev, from, to, to - from < 86400 ? 8 : 25) });
 }
 
-// Bursts of probes and attacks, named for what most of them were after.
+// Bursts of probes and attacks, named for what most of them were after. It
+// looks at one stretch of the log, so a shorter one turns up smaller bursts.
+// least: how many requests it takes to earn a name.
 const NAMES = { nemesis: 'Suspected NemesIIS', secrets: 'Secrets sweep', login: 'Login hunt', holes: 'Known holes', shells: 'Back door hunt', scan: 'Wide scan' };
-export function findWaves(ev, span) {
+export function findWaves(ev, from, to, least = 25) {
+  const span = to - from, i0 = firstAfter(ev, from), i1 = firstAfter(ev, to);
   const N = 288, w = span / N, c = new Float32Array(N); let all = 0;
-  for (const e of ev) if (e.kind >= PROBE) { c[Math.min(N - 1, (e.t / w) | 0)]++; all++; }
+  for (let i = i0; i < i1; i++) if (ev[i].kind >= PROBE) { c[Math.min(N - 1, ((ev[i].t - from) / w) | 0)]++; all++; }
   const mid = [...c].sort((a, b) => a - b)[N >> 1], min = Math.max(4, mid * 4, all / N * 2.5), out = [];
   for (let i = 0; i < N; i++) {
     if (c[i] < min) continue;
     let j = i; while (j + 1 < N && (c[j + 1] >= min * 0.4 || (j + 2 < N && c[j + 2] >= min))) j++;
-    out.push({ from: i * w, to: (j + 1) * w }); i = j;
+    out.push({ from: from + i * w, to: from + (j + 1) * w, n: c.slice(i, j + 1).reduce((p, q) => p + q, 0) }); i = j;
   }
+  out.sort((a, b) => b.n - a.n).splice(60);
   // NemesIIS comes in small visits that would drown in the rest, so those get
   // marks of their own, the ones that got an answer first
   let cur = null; const nem = [], apart = Math.max(600, span / 60);
-  for (const e of ev) if (e.kind === NEMESIS) { if (!cur || e.t - cur.to > apart) nem.push(cur = { from: e.t, to: e.t, only: NEMESIS, c: 0, through: 0 }); cur.to = e.t + 0.001; cur.c++; if (!turnedAway(e)) cur.through++; }
+  for (let i = i0; i < i1; i++) { const e = ev[i]; if (e.kind !== NEMESIS) continue; if (!cur || e.t - cur.to > apart) nem.push(cur = { from: e.t, to: e.t, only: NEMESIS, c: 0, through: 0 }); cur.to = e.t + 0.001; cur.c++; if (!turnedAway(e)) cur.through++; }
   out.push(...nem.filter((o) => o.c >= 5 || o.through).sort((a, b) => b.through - a.through || b.c - a.c).slice(0, 12));
   for (const o of out) {
     const g = {}, ips = new Map(), where = new Map(); let n = 0, red = 0;
-    for (const e of ev) {
-      if (e.t < o.from || e.t >= o.to || (o.only ? e.kind !== o.only : e.kind < PROBE)) continue;
+    for (let i = firstAfter(ev, o.from), end = firstAfter(ev, o.to); i < end; i++) {
+      const e = ev[i]; if (o.only ? e.kind !== o.only : e.kind < PROBE) continue;
       if (!n) o.first = e.t; o.last = e.t; n++; if (e.kind === ATTACK) red++;
       g[e.q.group] = (g[e.q.group] || 0) + 1; ips.set(e.ip, (ips.get(e.ip) || 0) + 1);
       const k = e.city ? (e.city.land || e.city.name) : 'somewhere unknown'; where.set(k, (where.get(k) || 0) + 1);
     }
     const top = [...where].sort((a, b) => b[1] - a[1])[0];
     o.n = n; o.kind = o.only || (red * 2 > n ? ATTACK : PROBE); o.name = NAMES[Object.entries(g).sort((a, b) => b[1] - a[1])[0][0]] || 'Scan';
-    o.tag = ips.size === 1 ? `One address in ${the(top[0])} tried it all.` : `${ips.size.toLocaleString('en-US')} addresses, ${top[1] / n > 0.5 ? 'mostly in' : 'the most in'} ${the(top[0])}.`;
+    o.tag = ips.size === 1 ? `One address in ${the(top[0])} tried it all.` : `${num(ips.size)} addresses, ${top[1] / n > 0.5 ? 'mostly in' : 'the most in'} ${the(top[0])}.`;
     o.most = top[1] / n > 0.5 ? top[0] : '';
     o.from = Math.max(0, o.first - 5); o.to = Math.max(o.last + 10, o.from + span / 150);     // long enough to read
   }
   // of the rest, keep the biggest, and only as many as could fit on the line
-  const rest = [];
-  for (const o of out.filter((x) => !x.only).sort((a, b) => b.n - a.n)) if (o.n >= Math.max(25, all * 0.01) && rest.length < 8 && rest.every((k) => Math.abs((k.from + k.to) - (o.from + o.to)) / 2 > span * 0.085)) rest.push(o);
-  const keep = [...out.filter((x) => x.only), ...rest];
+  const rest = [], few = Math.max(least, all * 0.01), marks = out.filter((x) => x.only);
+  for (const o of out.filter((x) => !x.only).sort((a, b) => b.n - a.n)) {
+    if (o.n < few || rest.length === 8 || rest.some((k) => Math.abs((k.from + k.to) - (o.from + o.to)) / 2 <= span * 0.085)) continue;
+    if (o.name === NAMES.nemesis && marks.some((k) => k.from < o.to && k.to > o.from)) continue;      // it has its mark already
+    rest.push(o);
+  }
+  const keep = [...marks, ...rest];
   for (const o of keep) { const name = o.only ? 'NemesIIS' : o.name; o.label = o.most && keep.some((k) => k !== o && k.name === o.name) ? `${name}, ${o.most}` : name; }
   return keep.sort((a, b) => a.from - b.from);
 }

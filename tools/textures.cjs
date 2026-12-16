@@ -132,7 +132,7 @@ async function water() {
 // Where the sun glared off the sea, a photo from another day fills in.
 async function clouds() {
   const W = 8192, H = 4096, B = 64, gw = W / B, gh = H / B;
-  const ground = (await raw(sharp(out('day-8k.jpg')).blur(3).removeAlpha())).data;
+  const ground = (await raw(sharp(out(fs.existsSync(out('day-8k.jpg')) ? 'day-8k.jpg' : 'day-8k.webp')).blur(3).removeAlpha())).data;
   const read = async (file) => {
     const d = (await raw(sharp(src(file)).removeAlpha())).data, floor = Buffer.alloc(gw * gh);
     for (let gy = 0; gy < gh; gy++) for (let gx = 0; gx < gw; gx++) {
@@ -140,14 +140,25 @@ async function clouds() {
       for (let y = 0; y < B; y += 3) for (let x = 0; x < B; x += 3) { const k = ((gy * B + y) * W + gx * B + x) * 3; v.push(Math.min(d[k], d[k + 1], d[k + 2])); }
       v.sort((p, q) => p - q); floor[gy * gw + gx] = Math.min(170, v[(v.length * 0.08) | 0]);
     }
-    const fl = (await raw(sharp(floor, { raw: { width: gw, height: gh, channels: 1 } }).blur(0.8).resize(W, H, { kernel: 'cubic' }).toColourspace('b-w'))).data;
-    return { d, fl };
+    const spread = (b, w, h, s) => raw(sharp(b, { raw: { width: w, height: h, channels: 1 } }).blur(s).resize(W, H, { kernel: 'cubic' }).toColourspace('b-w'));
+    const fl = (await spread(floor, gw, gh, 0.8)).data;
+    // Glare itself is a smooth grey streak, narrower than those patches. Smaller
+    // ones find it: not too dark, not too bright, and nearly all the same.
+    const F = 16, fw = W / F, fh = H / F, low = Buffer.alloc(fw * fh), is = Buffer.alloc(fw * fh);
+    for (let gy = 0; gy < fh; gy++) for (let gx = 0; gx < fw; gx++) {
+      const v = [];
+      for (let y = 0; y < F; y += 2) for (let x = 0; x < F; x += 2) { const k = ((gy * F + y) * W + gx * F + x) * 3; v.push(Math.min(d[k], d[k + 1], d[k + 2])); }
+      v.sort((p, q) => p - q); const a = v[6], b = v[38];
+      low[gy * fw + gx] = a; is[gy * fw + gx] = 255 * ss(58, 76, a) * ss(172, 150, a) * ss(40, 22, b - a) * ss(34, 26, Math.abs(90 - (gy + 0.5) / fh * 180));
+    }
+    return { d, fl, low: (await spread(low, fw, fh, 1)).data, is: (await spread(is, fw, fh, 1.3)).data };
   };
   const one = await read('c-20a.jpg'), two = await read('c-snpp.jpg');
-  const dens = ({ d, fl }, i, gl) => {
+  const dens = ({ d, fl, low, is }, i, gl) => {
     const k = i * 3, lo = Math.min(d[k], d[k + 1], d[k + 2]), hi = Math.max(d[k], d[k + 1], d[k + 2]);
     const grey = 1 - clamp((hi - lo) / (hi + 8) * 2.2, 0, 1) * ss(210, 120, lo);
-    const base = Math.max(44 + gl * 0.85, gl < 70 ? fl[i] * 0.95 + 12 : 0);   // haze, and bright deserts
+    let base = Math.max(44 + gl * 0.85, gl < 70 ? fl[i] * 0.95 + 12 : 0);     // haze, and bright deserts
+    if (gl < 70) base += Math.max(0, low[i] + 22 - base) * Math.min(1, is[i] / 150);
     return Math.pow(clamp((lo - base) / (262 - base), 0, 1) * (0.35 + 0.65 * grey), 1.12);
   };
   const o = Buffer.alloc(W * H);
@@ -156,12 +167,19 @@ async function clouds() {
     for (let x = 0; x < W; x++) {
       const i = y * W + x, gl = Math.min(ground[i * 3], ground[i * 3 + 1], ground[i * 3 + 2]);
       let c = dens(one, i, gl);
-      const glare = gl < 70 && lat < 45 ? ss(48, 72, one.fl[i]) * ss(4, 20, one.fl[i] - two.fl[i]) : 0;
+      const glare = gl < 70 ? ss(48, 72, one.fl[i]) * ss(4, 20, one.fl[i] - two.fl[i]) * ss(44, 30, lat) : 0;      // only near the equator
       if (glare > 0) c += (dens(two, i, gl) - c) * glare;
       c *= 1 - ss(110, 190, gl) * ss(48, 60, lat);        // snow and ice look like cloud from above
       c *= 1 - 0.75 * ss(-58, -72, south);                // and so does the sea ice around Antarctica
       o[i] = 255 * c;
     }
+  }
+  // The photo starts and ends at the date line, a day apart. Cover that with
+  // a soft strip of clouds from 18 W, so there's no edge down the Pacific.
+  const E = 300, from = Math.round((180 - 18.3) / 360 * W);
+  for (let y = 0; y < H; y++) {
+    const strip = o.slice(y * W + from - E, y * W + from + E);
+    for (let x = -E; x < E; x++) { const i = y * W + (x + W) % W; o[i] += (strip[x + E] - o[i]) * ss(E, E * 0.12, Math.abs(x)); }
   }
   const s = sharp(o, { raw: { width: W, height: H, channels: 1 } }).blur(0.6);
   await s.clone().jpeg({ quality: 84 }).toFile(out('clouds-8k.jpg'));
@@ -184,6 +202,7 @@ async function rest() {
 // WebP keeps the biggest maps at about half the size, with no difference you can see
 async function small() {
   for (const [f, quality] of [['day-8k', 82], ['night-8k', 86], ['clouds-8k', 74], ['day-in', 85]]) {
+    if (!fs.existsSync(out(f + '.jpg'))) continue;
     await sharp(out(f + '.jpg')).toColourspace('srgb').webp({ quality, effort: 5, smartSubsample: true }).toFile(out(f + '.webp'));
     fs.rmSync(out(f + '.jpg'));
   }

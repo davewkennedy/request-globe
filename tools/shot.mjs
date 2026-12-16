@@ -12,7 +12,7 @@ const shots = JSON.parse(list.startsWith('@') ? fs.readFileSync(list.slice(1), '
 fs.mkdirSync(out, { recursive: true });
 const browser = await puppeteer.launch({
   channel: 'chrome', headless: true,
-  args: [...(process.env.ANGLE || process.platform === 'win32' ? [`--use-angle=${process.env.ANGLE || 'd3d11'}`] : []), '--ignore-gpu-blocklist', '--enable-gpu', '--hide-scrollbars', '--force-color-profile=srgb'],
+  args: [...(process.env.ANGLE || process.platform === 'win32' ? [`--use-angle=${process.env.ANGLE || 'd3d11'}`] : []), '--ignore-gpu-blocklist', '--enable-gpu', '--hide-scrollbars', '--mute-audio', '--force-color-profile=srgb'],
 });
 for (const s of shots) {
   const page = await browser.newPage(); await page.setBypassCSP(true);

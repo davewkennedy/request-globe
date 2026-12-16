@@ -52,10 +52,16 @@ Use the Logs button, bottom right.
 
 - **Made-up day.** One pretend day at a small web server.
 - **Open log files.** IIS, Apache or Nginx access logs, plain or `.gz`, one
-  or many at once. You can also drag them onto the page.
+  or many at once.
+- **Open a folder.** Every web log in the folder and in all the folders
+  inside it. Files that aren't web logs are left out, and so are second
+  copies of the same log.
 - **Live from your server.** Follows your server's log as it's written. It
   opens on the last hour, catches up in about 30 seconds, then stays about
   a minute behind, because IIS saves its log in batches.
+
+You can also drag files or a folder onto the page. It holds about 3 million
+requests at once. With more than that, it keeps the newest.
 
 ## The colors
 
@@ -84,6 +90,8 @@ something. It doesn't mean anyone got in.
   "Ride along".
 - **Click or drag the timeline** to jump. Click a name to go to that wave.
   In your own logs, NemesIIS visits get a name too.
+- **Wheel or pinch on the timeline** to zoom in on part of the log. Then a
+  drag slides it left and right. "Whole log" zooms back out.
 - **Click a count** at the top left to hide or show that kind of request,
   in the sky and on the timeline.
 - **Click the speed** to pick another, from real time to 5 hours a second.
@@ -98,8 +106,7 @@ The cog at the bottom right has two settings. Both are remembered.
 - **Fixed view** holds the Earth and the stars still, which is easier on
   the eyes at high speed and makes a steadier video. You can still turn the
   Earth by hand. The sun and moon aren't drawn, because they'd whip past.
-- **Day and night** can be turned off to keep the light as it is at that
-  moment.
+- **Day and night** can be turned off for daylight everywhere.
 
 ## Set up live
 
@@ -138,7 +145,8 @@ the sea. The northern lights and the lightning are made up.
 
 The 3D drawing is in `src`, with one file per part: `earth.js`,
 `atmosphere.js`, `sky.js`, `aurora.js`, `arcs.js`, `shield.js` and
-`post.js`. Logs are read and sorted in `logs.js`.
+`post.js`. Logs are read and sorted in `logs.js`. The timeline is in
+`timeline.js`, and the other controls are in `hud.js`.
 
 ## Credits
 

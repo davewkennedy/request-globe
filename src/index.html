@@ -20,6 +20,7 @@
 </div>
 
 <div id="hud" hidden>
+  <div id="shade"></div>
   <header>
     <h1>Request Globe</h1>
     <p id="sub"></p>
@@ -34,16 +35,18 @@
   <div id="menu" class="menu" role="menu" aria-label="Logs" hidden>
     <button role="menuitemradio" id="m-demo">Made-up day</button>
     <button role="menuitemradio" id="m-file">Open log files&hellip;</button>
+    <button role="menuitemradio" id="m-folder">Open a folder&hellip;<small>With every folder inside it</small></button>
     <button role="menuitemradio" id="m-live">Live from your server</button>
     <p id="m-why" hidden></p>
     <p id="m-about">Reads IIS, Apache and Nginx logs. They stay on this PC, and so do the addresses in them. <a href="https://db-ip.com" target="_blank" rel="noopener">IP Geolocation by DB-IP</a></p>
     <input type="file" id="file" multiple accept=".log,.txt,.gz,.1,.old" hidden>
+    <input type="file" id="folder" webkitdirectory hidden>
   </div>
 
   <div id="speeds" class="menu" role="menu" aria-label="Speed" hidden></div>
   <div id="settings" class="menu" role="menu" aria-label="Settings" hidden>
     <button role="menuitemcheckbox" id="s-fixed" aria-checked="false">Fixed view<small>Holds the Earth and the stars still. You can still turn it by hand.</small></button>
-    <button role="menuitemcheckbox" id="s-light" aria-checked="true">Day and night<small>The sun moves with the clock. Turn this off to keep the light as it is now.</small></button>
+    <button role="menuitemcheckbox" id="s-light" aria-checked="true">Day and night<small>The sun moves with the clock. Turn this off for daylight everywhere.</small></button>
   </div>
 
   <section id="card" hidden aria-live="polite">
@@ -56,7 +59,7 @@
 
   <footer>
     <button id="play" aria-label="Pause"></button>
-    <div id="line"><canvas id="bars"></canvas><div id="names"></div><div id="head"></div></div>
+    <div id="line"><canvas id="bars"></canvas><div id="names"></div><div id="head"></div><button id="whole" hidden>Whole log</button></div>
     <div id="keys">
       <button id="speed" aria-haspopup="menu" aria-expanded="false" title="How fast the log plays"></button>
       <button id="logs" aria-haspopup="menu" aria-expanded="false" title="Choose which log to play">Logs</button>

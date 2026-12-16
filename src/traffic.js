@@ -164,11 +164,9 @@ export const turnedAway = (e) => e.status >= (e.kind >= PROBE ? 300 : 400);
 // The shape everything else works from, for made-up and real logs alike.
 // ev is sorted by t, in seconds after t0.
 export function buildDay(ev, about) {
-  const K = KINDS.length, bins = 288, hist = KINDS.map(() => new Float32Array(bins));
-  for (const e of ev) hist[e.kind][clamp((e.t / about.span * bins) | 0, 0, bins - 1)]++;
-  const before = new Uint32Array((ev.length + 1) * K);      // running totals, so seeking is instant
-  ev.forEach((e, i) => { for (let k = 0; k < K; k++) before[(i + 1) * K + k] = before[i * K + k] + (e.kind === k ? 1 : 0); });
-  return { ...about, ev, hist, bins, before };
+  const K = KINDS.length, before = new Uint32Array((ev.length + 1) * K);      // running totals, so seeking is instant
+  for (let i = 0, o = 0; i < ev.length; i++, o += K) { for (let k = 0; k < K; k++) before[o + K + k] = before[o + k]; before[o + K + ev[i].kind]++; }
+  return { ...about, ev, before };
 }
 
 export function firstAfter(ev, t) {
