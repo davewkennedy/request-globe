@@ -15,9 +15,12 @@ const web = process.argv.includes('--web'), arg = (n) => (process.argv.find((a) 
 const DIST = web ? 'dist-web' : 'dist';
 fs.mkdirSync(at(DIST), { recursive: true });
 
+// a few letters that change whenever a picture does
+const STAMPS = Object.fromEntries(fs.readdirSync(at('assets')).map((f) => [f, createHash('sha256').update(fs.readFileSync(at('assets', f))).digest('hex').slice(0, 8)]));
+
 const js = (await build({
   entryPoints: [at('src/main.js')], bundle: true, minify: true, format: 'iife', target: 'es2021',
-  write: false, legalComments: 'none', define: { WEB: String(web) },
+  write: false, legalComments: 'none', define: { WEB: String(web), STAMPS: JSON.stringify(STAMPS) },
   banner: { js: '/* three.js, MIT license, (c) 2010-2026 three.js authors. See NOTICES.txt */' },
 })).outputFiles[0].text;
 

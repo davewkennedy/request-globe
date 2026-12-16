@@ -23,7 +23,8 @@ const MANUAL = Q.has('manual');             // frames are stepped from outside (
 const FILES = quality.high
   ? { day: 'day-8k.webp', night: 'night-8k.webp', clouds: 'clouds-8k.webp', normal: 'normal-4k.jpg', water: 'water-4k.jpg', dayInset: 'day-in.webp', nightInset: 'night-in.jpg', moon: 'moon.jpg', milky: 'milky.webp' }
   : { day: 'day-4k.webp', night: 'night-4k.jpg', clouds: 'clouds-4k.jpg', normal: 'normal-2k.jpg', water: 'water-2k.jpg', dayInset: 'day-in-s.webp', nightInset: 'night-in-s.jpg', moon: 'moon.jpg', milky: 'milky.webp' };
-const url = (f) => (window.GLOBE_PACK ? window.GLOBE_PACK[f] : 'assets/' + f);
+// browsers may keep a picture for days, so a new one needs a new address (STAMPS: from tools/build.mjs)
+const url = (f) => (window.GLOBE_PACK ? window.GLOBE_PACK[f] : `assets/${f}?${STAMPS[f]}`);
 const GREY = new Set(['night', 'clouds', 'water', 'nightInset']), COLOR = new Set(['day', 'dayInset', 'moon', 'milky']);
 let loaded = 0;
 const step = () => { loaded++; document.getElementById('loadbar').style.width = `${Math.round(loaded / (Object.keys(FILES).length + 1) * 100)}%`; };
