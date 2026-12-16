@@ -61,6 +61,7 @@ export class Hud {
     $('m-demo').onclick = () => { menu(); act.demo(); };
     $('m-live').onclick = () => { menu(); act.live(); };
     for (const s of ['live', ...SPEEDS]) { const b = make('button', speedName(s)); b.setAttribute('role', 'menuitemradio'); b.dataset.s = s; b.onclick = () => { menu(); act.speed(s); }; $('speeds').append(b); }
+    $('s-flat').onclick = () => act.flat();
     $('s-fixed').onclick = () => act.fixed();
     $('s-light').onclick = () => act.light();
     $('m-file').onclick = () => $('file').click();
@@ -114,6 +115,9 @@ export class Hud {
   clean(on) { document.body.classList.toggle('clean', on); }
   show() { $('hud').hidden = false; this.resize(); }
   say(text) { $('say').textContent = text || ''; $('say').classList.toggle('on', !!text); clearTimeout(this.sayT); if (text && !text.endsWith('…') && !/^Reading/.test(text)) this.sayT = setTimeout(() => this.say(''), 9000); }
+  // a hint waits until nothing else is being said, and can be taken back
+  hint(text) { if ($('say').classList.contains('on')) return false; this.say(text); this.hinted = text; return true; }
+  unhint() { if (this.hinted && $('say').textContent === this.hinted) this.say(''); this.hinted = null; }
   sub(text) { this.set('sub', text); }
 
   setDay(day, src, same) {
@@ -131,11 +135,12 @@ export class Hud {
 
   seen(w) { return this.line.on[w.kind]; }
   set(id, v) { if (this.last[id] !== v) { this.last[id] = v; $(id).textContent = v; } }
-  state({ playing, speed, tour, sound, fixed, light }) {
+  state({ playing, speed, tour, sound, fixed, light, flat }) {
     $('play').innerHTML = playing ? ICON.pause : ICON.play; $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
     $('speed').textContent = speedName(speed); $('speed').classList.toggle('live', speed === 'live');
     for (const b of $('speeds').children) { b.setAttribute('aria-checked', b.dataset.s === String(speed)); b.hidden = b.dataset.s === 'live' && this.src !== 'live'; }
-    $('s-fixed').setAttribute('aria-checked', fixed); $('s-light').setAttribute('aria-checked', light);
+    $('s-fixed').setAttribute('aria-checked', fixed); $('s-light').setAttribute('aria-checked', light); $('s-flat').setAttribute('aria-checked', flat);
+    $('s-fixed').disabled = $('tour').disabled = this.flat = flat;      // the map holds still as it is
     this.live = speed === 'live'; this.playing = playing; this.subAt = 0;
     $('tour').setAttribute('aria-pressed', tour); $('sound').setAttribute('aria-pressed', sound);
     if (this.line.w && Math.abs(this.line.w - $('bars').getBoundingClientRect().width) > 0.3) this.resize();     // a longer speed name nudges the line
@@ -200,7 +205,7 @@ export class Hud {
     const rows = [['From', e.city ? [e.city.name, e.city.land].filter(Boolean).join(', ') : 'Unknown place'], ['Address', day.real ? e.ip : `${e.ip} (made up)`], ['Time', when], ['Sent by', e.ua]];
     if (e.q.cve) rows.splice(1, 0, ['Known as', e.q.cve]);
     $('c-facts').replaceChildren(...rows.flatMap(([a, b]) => [make('dt', a), make('dd', b)]));
-    $('ride').hidden = !e.city || !!e.city.home;
+    $('ride').hidden = !e.city || !!e.city.home || this.flat;
   }
   pin(id, x, y, on, text) {
     const p = $(id); p.style.opacity = on ? 1 : 0;

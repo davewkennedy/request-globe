@@ -59,7 +59,11 @@ const float BMS = ${f(BMS)};
 const float BME = ${f(BM)};
 const vec3 BO = vec3(${BO.map(f).join(',')});
 uniform sampler2D uTrans;
+#ifdef OWN_SUN
+vec3 uSun;
+#else
 uniform vec3 uSun;
+#endif
 uniform float uSunE;
 uniform float uTime;
 

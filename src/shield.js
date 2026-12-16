@@ -3,6 +3,7 @@
 // for something dull and true: the server has no such file, so it says 404.)
 import * as THREE from 'three';
 import { dir } from './geo.js';
+import { FLAT_GLSL, flatU } from './flat.js';
 
 export const SHIELD_R = 0.0525;
 
@@ -48,11 +49,14 @@ export function makeShield(server, quality) {
     uNow: { value: 0 }, uS: { value: S }, uR: { value: SHIELD_R }, uGain: { value: 1 }, uLoad: { value: 0 }, uUp: { value: 0 },
     uHit: { value: Array.from({ length: N }, () => new THREE.Vector4(0, 1, 0, -1e6)) },
     uHitC: { value: Array.from({ length: N }, () => new THREE.Vector4()) },
-    uPulse: { value: 0 },
+    uPulse: { value: 0 }, uCover: { value: 0 }, ...flatU,
   };
+  // It's made of light, which adds to what's behind it. Over sunlit cloud that
+  // washes out, so there it also tints what's behind it, like glass (uCover).
   const mat = new THREE.ShaderMaterial({
-    uniforms, defines: { HITS: N }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    uniforms, defines: { HITS: N }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     vertexShader: /* glsl */`
+      ${FLAT_GLSL}
       attribute vec3 cell; attribute float edge;
       uniform float uNow, uR, uUp; uniform vec3 uS; uniform vec4 uHit[HITS], uHitC[HITS];
       varying float vE, vSeed, vH, vUpDot; varying vec3 vN, vW; flat varying vec4 vHeat;
@@ -70,18 +74,19 @@ export function makeShield(server, quality) {
         vSeed = fract(sin(dot(cell, vec3(127.1, 311.7, 74.7))) * 43758.5453);
         // panels rise into place one by one when the shield starts up
         float up = smoothstep(0.0, 0.25, uUp * 1.35 - (1.0 - dot(cell, uS)) * 0.55 - vSeed * 0.25);
-        vec3 q = mix(cell, position, 0.94 * up);
-        vec3 w = uS + q * uR * (1.0 + min(kick, 1.5) * 0.030 + (1.0 - up) * 0.25);
+        vec3 q = mix(cell, position, 0.94 * up) * (1.0 + min(kick, 1.5) * 0.030 + (1.0 - up) * 0.25);
+        vec3 w = uS + q * uR;
         vE = edge; vW = w; vN = normalize(position); vH = length(w) - 1.0; vUpDot = dot(cell, uS);
         vHeat = vec4(heat, up);
-        gl_Position = projectionMatrix * viewMatrix * vec4(w, 1.0);
+        if (uFlat > 0.5) { vH = dot(q, uS) * uR; w = standing(q * uSpot.z, uS); }
+        gl_Position = seen(w);
       }`,
     fragmentShader: /* glsl */`
       varying float vE, vSeed, vH, vUpDot; varying vec3 vN, vW; flat varying vec4 vHeat;
-      uniform float uNow, uGain, uLoad, uR;
+      uniform float uNow, uGain, uLoad, uR, uFlat, uCover; uniform vec4 uEye;
       void main() {
         if (vH < -0.0005) discard;
-        vec3 V = normalize(cameraPosition - vW);
+        vec3 V = uFlat > 0.5 ? uEye.xyz : normalize(cameraPosition - vW);
         // panels seen edge-on are thinner than a pixel and get sampled a bit
         // outside themselves, so f has to be kept in range
         float f = clamp(1.0 - abs(dot(V, normalize(vN))), 0.0, 1.0), fr = pow(f, 3.2);
@@ -90,13 +95,13 @@ export function makeShield(server, quality) {
         float sweep = pow(max(0.5 + 0.5 * sin(vUpDot * 9.0 - uNow * 1.1 + vSeed * 0.8), 0.0), 14.0);
         float twinkle = 0.65 + 0.35 * sin(uNow * (0.6 + vSeed * 1.7) + vSeed * 40.0);
         vec3 ice = vec3(0.22, 0.62, 1.0);
-        float far = mix(1.0, 0.42, smoothstep(0.9, 3.0, distance(cameraPosition, vW)));
+        float far = uFlat > 0.5 ? uEye.w : mix(1.0, 0.42, smoothstep(0.9, 3.0, distance(cameraPosition, vW)));
         vec3 c = ice * far * (line * (0.050 + 0.16 * fr + 0.085 * sweep) + (0.010 + 0.16 * fr) * twinkle * (0.45 + 0.55 * inner) + 0.012 * sweep);
         c += mix(ice, vec3(1.0, 0.25, 0.12), 0.75) * uLoad * (0.025 + 0.08 * line + 0.10 * fr);
         c += ice * exp(-vH / uR * 27.0) * 0.55;                       // where it meets the ground
         c += vHeat.rgb * (0.38 + 1.35 * line + 0.55 * inner) * (0.8 + 0.4 * vSeed);
         float front = dot(V, vN) > 0.0 ? 1.0 : 0.45;
-        gl_FragColor = vec4(c * uGain * front * vHeat.a, 1.0);
+        gl_FragColor = vec4(c * uGain * front, min(0.24 + 0.30 * line + 0.30 * fr, 0.8) * uCover) * vHeat.a;
       }`,
   });
   const dome = new THREE.Mesh(g, mat);
@@ -104,35 +109,42 @@ export function makeShield(server, quality) {
 
   // a beam straight up, so you can find the server from anywhere
   const beam = new THREE.Mesh(new THREE.PlaneGeometry(2, 1).translate(0, 0.5, 0), new THREE.ShaderMaterial({
-    uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    uniforms, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     vertexShader: /* glsl */`
+      ${FLAT_GLSL}
       uniform vec3 uS; uniform float uUp; varying vec2 u;
       void main() {
         u = vec2(position.x, position.y);
         vec3 p = uS * (1.0 + position.y * 0.30 * uUp);
         vec3 side = normalize(cross(uS, cameraPosition - p));
         p += side * position.x * 0.0062;
-        gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0);
+        if (uFlat > 0.5) p = standing(uS * position.y * uSpot.z * 4.6 * uUp, uS) + vec3(position.x * min(uSpot.z * 0.14, uRing * 0.0079), 0.0, 0.0);
+        gl_Position = seen(p);
       }`,
     fragmentShader: /* glsl */`
-      varying vec2 u; uniform float uPulse, uGain, uNow;
+      varying vec2 u; uniform float uPulse, uGain, uNow, uCover;
       void main() {
         float core = exp(-u.x * u.x * 90.0), halo = exp(-u.x * u.x * 9.0) * 0.16;
         float k = (fract(u.y - uNow * 0.35) - 0.5) * 7.0, climb = exp(-k * k) * 0.6;
         float fade = pow(clamp(1.0 - u.y, 0.0, 1.0), 1.8) * smoothstep(0.0, 0.01, u.y);
-        gl_FragColor = vec4(vec3(0.45, 0.80, 1.0) * (core + halo) * fade * (0.55 + climb + uPulse * 1.8) * uGain, 1.0);
+        gl_FragColor = vec4(vec3(0.45, 0.80, 1.0) * (core + halo) * fade * (0.55 + climb + uPulse * 1.8) * uGain, core * fade * 0.7 * uCover);
       }`,
   }));
   beam.frustumCulled = false; beam.renderOrder = 7;
 
   const e = new THREE.Vector3(0, 1, 0).cross(S).normalize(), n = new THREE.Vector3().crossVectors(S, e);
   const pad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({
-    uniforms: { ...uniforms, uE: { value: e }, uN: { value: n } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending,
+    uniforms: { ...uniforms, uE: { value: e }, uN: { value: n } }, transparent: true, depthWrite: false, side: THREE.DoubleSide, blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     vertexShader: /* glsl */`
+      ${FLAT_GLSL}
       uniform vec3 uS, uE, uN; varying vec2 u;
-      void main() { u = position.xy; vec3 p = normalize(uS + (uE * u.x + uN * u.y) * 0.020) * 1.0028; gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.0); }`,
+      void main() {
+        u = position.xy; vec3 o = uE * u.x + uN * u.y, p = normalize(uS + o * 0.020) * 1.0028;
+        if (uFlat > 0.5) p = standing(o * uSpot.z * 0.40, uS);
+        gl_Position = seen(p);
+      }`,
     fragmentShader: /* glsl */`
-      varying vec2 u; uniform float uPulse, uGain, uNow, uUp;
+      varying vec2 u; uniform float uPulse, uGain, uNow, uUp, uCover;
       void main() {
         float r = length(u), a = atan(u.y, u.x) / 6.2831853, aa = fwidth(r);
         float ring1 = smoothstep(aa * 1.5, 0.0, abs(r - 0.34) - 0.008), ring2 = smoothstep(aa * 1.5, 0.0, abs(r - 0.80) - 0.006);
@@ -140,7 +152,7 @@ export function makeShield(server, quality) {
         float sweep = pow(fract(a - uNow * 0.12), 10.0) * step(r, 0.80) * 0.5;
         float core = exp(-r * r * 70.0) * 2.6;
         vec3 c = vec3(0.35, 0.75, 1.0) * (ring1 * 0.8 + ring2 * 0.55 + ticks * 0.5 + sweep + core) * (0.5 + uPulse);
-        gl_FragColor = vec4(c * uGain * uUp * smoothstep(1.0, 0.95, r), 1.0);
+        gl_FragColor = vec4(c * uGain, (0.35 + 0.5 * max(ring1, ring2)) * uCover) * uUp * smoothstep(1.0, 0.95, r);
       }`,
   }));
   pad.frustumCulled = false; pad.renderOrder = 4;

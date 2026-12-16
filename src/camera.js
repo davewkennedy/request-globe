@@ -14,10 +14,11 @@ export class Rig {
     this.vel = { lon: 0, lat: 0 };
     this.lift = 0;                // moves the picture up to clear the controls
     this.drift = 1;               // idle turning, in degrees of longitude per second
-    this.held = false;
+    this.held = false; this.rest = 0;
     this.lastTouch = -1e9;
     this.fly = null;              // a move in progress
     this.ride = null;             // following one request
+    this.flat = null;             // the flat map, when that's what your hands move
     this.blend = 0;
     this.onTap = null; this.onGrab = null;
     this.pos = new THREE.Vector3(); this.quat = new THREE.Quaternion();
@@ -26,15 +27,16 @@ export class Rig {
 
   listen(el) {
     const pts = new Map();
-    let moved = 0, pinch = 0, downAt = 0, twist = 0, midY = 0;
-    const two = () => { const [a, b] = [...pts.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), a: Math.atan2(b.y - a.y, b.x - a.x), y: (a.y + b.y) / 2 }; };
+    let moved = 0, pinch = 0, downAt = 0, twist = 0, midX = 0, midY = 0;
+    const two = () => { const [a, b] = [...pts.values()]; return { d: Math.hypot(a.x - b.x, a.y - b.y), a: Math.atan2(b.y - a.y, b.x - a.x), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; };
+    const hold = (on) => { this.held = on; if (this.flat) this.flat.held = on; };
     el.addEventListener('pointerdown', (e) => {
       el.setPointerCapture(e.pointerId);
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pts.size === 1) { moved = 0; downAt = performance.now(); }
-      if (pts.size === 2) { const t = two(); pinch = t.d; twist = t.a; midY = t.y; moved = 99; }
+      if (pts.size === 2) { const t = two(); pinch = t.d; twist = t.a; midX = t.x; midY = t.y; moved = 99; }
       this.grab();
-      this.held = true; this.vel.lon = this.vel.lat = 0;
+      hold(true); this.vel.lon = this.vel.lat = 0; if (this.flat) this.flat.vel.x = this.flat.vel.y = 0;
     });
     el.addEventListener('pointermove', (e) => {
       const p = pts.get(e.pointerId); if (!p) return;
@@ -43,10 +45,12 @@ export class Rig {
       if (pts.size === 1) {
         moved += Math.abs(dx) + Math.abs(dy);
         if (moved < 5) return;
-        if (e.buttons & 2 || e.shiftKey) { this.want.tilt = clamp(this.want.tilt - dy * 0.25, 0, 82); this.want.heading += dx * 0.3; this.userTilt = true; }
+        if (this.flat) this.flat.drag(dx, dy);
+        else if (e.buttons & 2 || e.shiftKey) { this.want.tilt = clamp(this.want.tilt - dy * 0.25, 0, 82); this.want.heading += dx * 0.3; this.userTilt = true; }
         else this.drag(dx, dy);
       } else if (pts.size === 2) {
         const t = two();
+        if (this.flat) { this.flat.drag(t.x - midX, t.y - midY); this.flat.zoom(pinch / Math.max(20, t.d), t.x, t.y); pinch = t.d; midX = t.x; midY = t.y; return; }
         this.zoom(pinch / Math.max(20, t.d)); pinch = t.d;
         let da = t.a - twist; if (da > Math.PI) da -= 2 * Math.PI; if (da < -Math.PI) da += 2 * Math.PI;
         this.want.heading -= da / RAD; twist = t.a;
@@ -57,14 +61,14 @@ export class Rig {
       if (!pts.has(e.pointerId)) return;
       pts.delete(e.pointerId);
       if (pts.size === 0) {
-        this.held = false; this.lastTouch = performance.now();
+        hold(false); this.lastTouch = performance.now();
         if (moved < 8 && performance.now() - downAt < 450 && this.onTap) this.onTap(e.clientX, e.clientY, e.pointerType);
       }
     };
     el.addEventListener('pointerup', up);
     el.addEventListener('pointercancel', up);
     el.addEventListener('contextmenu', (e) => e.preventDefault());
-    el.addEventListener('wheel', (e) => { e.preventDefault(); this.grab(); this.lastTouch = performance.now(); this.zoom(Math.exp(clamp(e.deltaY, -120, 120) * 0.0016)); }, { passive: false });
+    el.addEventListener('wheel', (e) => { e.preventDefault(); this.grab(); this.lastTouch = performance.now(); const d = clamp(e.deltaY, -120, 120); if (this.flat) this.flat.zoom(Math.exp(d * 0.0024), e.clientX, e.clientY); else this.zoom(Math.exp(d * 0.0016)); }, { passive: false });
   }
   stay() { this.fly = null; this.want = { ...this.now }; this.vel.lon = this.vel.lat = 0; }
   grab() {
@@ -77,7 +81,7 @@ export class Rig {
     const x = dx * Math.cos(h) - dy * Math.sin(h), y = dx * Math.sin(h) + dy * Math.cos(h);
     const dl = -x * k / Math.max(0.25, Math.cos(this.want.lat * RAD)), da = y * k;
     this.want.lon += dl; this.want.lat = clamp(this.want.lat + da, -84, 84);
-    this.vel.lon = mix(this.vel.lon, dl * 60, 0.4); this.vel.lat = mix(this.vel.lat, da * 60, 0.4);
+    this.vel.lon = mix(this.vel.lon, dl * 60, 0.4); this.vel.lat = mix(this.vel.lat, da * 60, 0.4); this.rest = 0;
   }
   zoom(f) { this.want.range = clamp(this.want.range * f, 0.16, 7); this.userTilt = this.userTilt && this.want.range < 1.8; }
   autoTilt(range) { return mix(58, 0, smooth(0.25, 1.9, range)); }
@@ -115,7 +119,8 @@ export class Rig {
       Object.assign(w, n);
       if (f.t >= 1) { Object.assign(n, f.to); Object.assign(w, f.to); this.fly = null; }
     } else {
-      if (!this.held) {
+      if (this.held) { if ((this.rest += dt) > 0.08) this.vel.lon = this.vel.lat = 0; }        // a hand that rests before letting go means stop
+      else {
         w.lon += this.vel.lon * dt; w.lat = clamp(w.lat + this.vel.lat * dt, -84, 84);
         const k = Math.exp(-dt * 2.6); this.vel.lon *= k; this.vel.lat *= k;
         if (idle) w.lon += this.drift * dt * clamp(n.range / 3, 0.05, 1);

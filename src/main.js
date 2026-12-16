@@ -7,6 +7,7 @@ import { makeShield, SHIELD_R } from './shield.js';
 import { Arcs, curve } from './arcs.js';
 import { Film } from './post.js';
 import { Rig } from './camera.js';
+import { FlatMap, flatU } from './flat.js';
 import { Hud, SPEEDS } from './hud.js';
 import { Sound } from './audio.js';
 import { SERVER, KINDS, makeDay, firstAfter, turnedAway } from './traffic.js';
@@ -73,12 +74,14 @@ async function main() {
   const [tex, stars] = await Promise.all([loadTextures(renderer.capabilities.getMaxAnisotropy()), loadStars()]);
 
   const scene = new THREE.Scene();
-  const { earth, air, uniforms: eu } = makeEarth(tex, quality);
+  const { earth, air, sheet, uniforms: eu } = makeEarth(tex, quality);
   const heavens = makeSky(stars, tex, quality);
   const shield = makeShield(SERVER, quality);
   const arcs = new Arcs(quality);
   const aurora = makeAurora(quality);
-  scene.add(...heavens.objects, earth, air, aurora.mesh, ...shield.objects, arcs.group);
+  const flat = new FlatMap(SERVER), globeOnly = new THREE.Group();
+  globeOnly.add(...heavens.objects, earth, air, aurora.mesh);
+  scene.add(globeOnly, sheet, ...shield.objects, arcs.group, ...flat.repeat([...arcs.group.children, ...shield.objects]));
   eu.uServer.value.copy(shield.S); arcs.u.uServer.value.copy(shield.S);
 
   const film = new Film(renderer, quality);
@@ -92,7 +95,7 @@ async function main() {
   // choices kept from last time
   const saved = (k) => { try { return (localStorage.getItem('globe-' + k) || '').split(',').filter(Boolean).map(Number).filter(Number.isFinite); } catch { return []; } };
   const save = (k, list) => { try { localStorage.setItem('globe-' + k, list.map((x) => +x.toFixed(3)).join()); } catch { /* no storage: fine */ } };
-  const [view, light] = MANUAL ? [[], []] : [saved('view'), saved('light')];
+  const [view, light, map] = MANUAL ? [[], [], []] : [saved('view'), saved('light'), saved('flat')];
 
   // ---- state -------------------------------------------------------------
   const S = {
@@ -100,11 +103,12 @@ async function main() {
     fixed: view.length === 5,              // the Earth and the stars hold still
     bright: light.length > 0, day: light.length > 0 ? 1 : 0,                  // daylight everywhere, and how far it has come up
     held: null, room: 0,
+    flat: false, wantFlat: map.length === 3 || Q.has('flat'), ready: MANUAL, fade: 1,          // the flat map: showing, and asked for
     tour: !Q.has('still') && view.length !== 5, picked: null, riding: null, shown: KINDS.map(() => true), exposure: 1, real: 0,
   };
   S.idx = firstAfter(day.ev, S.t);
   const due = [];                          // arrivals still to come, soonest first
-  const sun = new THREE.Vector3(), moon = new THREE.Vector3(), v = new THREE.Vector3(), v2 = new THREE.Vector3(), turn = new THREE.Quaternion(), swing = new THREE.Quaternion();
+  const sun = new THREE.Vector3(), moon = new THREE.Vector3(), v = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), turn = new THREE.Quaternion(), swing = new THREE.Quaternion();
 
   function launch(e, t0, opt) {
     if (!placed(e)) {                      // no place to draw it from: just show the answer
@@ -112,7 +116,7 @@ async function main() {
       if (turnedAway(e)) shield.hit(v.copy(shield.S).multiplyScalar(2), KINDS[e.kind].color, S.now, 0.7); else shield.land();
       return null;
     }
-    const arc = arcs.launch(e, spot(e.city), shield.S, S.now, SHIELD_R, { ...opt, t0 });
+    const arc = arcs.launch(e, spot(e.city), shield.S, S.now, SHIELD_R, { ...opt, t0, map: S.flat ? flat : null });
     let i = due.length; while (i > 0 && due[i - 1].lands > arc.lands) i--;
     due.splice(i, 0, arc);
     return arc;
@@ -132,14 +136,22 @@ async function main() {
       if (s === 'live') toHead(); else { S.live = false; S.speed = s; if (S.riding) S.riding.speed = s; }
       state();
     },
-    tour() { S.tour = !S.tour; if (S.tour) { if (S.fixed) act.fixed(); act.close(); tour.next = 0; } state(); },
+    tour() { if (S.wantFlat) return; S.tour = !S.tour; if (S.tour) { if (S.fixed) act.fixed(); act.close(); tour.next = 0; } state(); },
     fixed() {
+      if (S.wantFlat) return;
       S.fixed = !S.fixed;
       if (S.fixed) { S.tour = false; if (S.riding) endRide(); rig.stay(); }
       keepView(); state();
     },
+    // on the map there is nothing to fly around or ride along with, so the
+    // tour stops, and picks up again when the globe comes back
+    flat() {
+      S.wantFlat = !S.wantFlat; act.close(); if (S.riding) endRide();
+      if (S.wantFlat) { S.toured = S.tour; S.tour = false; } else { S.tour = S.toured ?? !S.fixed; tour.next = 0; }
+      keepFlat(); state(); prepare();
+    },
     light() { S.bright = !S.bright; save('light', S.bright ? [1] : []); state(); },
-    sound() { sound.toggle(); hud.say(''); state(); },
+    sound() { sound.toggle(); hud.unhint(); state(); },
     show(k, on) { S.shown[k] = on; if (!on) { const keep = S.picked; refill(); if (keep) act.close(); } },
     seek(t) {
       if (S.riding) endRide(true); act.close();
@@ -167,9 +179,21 @@ async function main() {
     ride() { if (S.picked) ride(S.picked.e); },
   };
   const hud = new Hud(day, SERVER, act);
-  const state = () => hud.state({ playing: S.playing, speed: S.live ? 'live' : S.speed, tour: S.tour, sound: sound.on, fixed: S.fixed, light: !S.bright });
+  const state = () => hud.state({ playing: S.playing, speed: S.live ? 'live' : S.speed, tour: S.tour, sound: sound.on, fixed: S.fixed, light: !S.bright, flat: S.wantFlat });
   const keepView = () => save('view', S.fixed ? ['lat', 'lon', 'range', 'tilt', 'heading'].map((k) => rig.want[k]) : []);
-  addEventListener('pagehide', () => { if (S.fixed) keepView(); });
+  const keepFlat = () => save('flat', S.wantFlat ? flat.get() : []);
+  addEventListener('pagehide', () => { if (S.fixed) keepView(); if (S.wantFlat) keepFlat(); });
+
+  // The map and the globe have their own ground, and graphics cards take a
+  // moment to get ready for a new one. Do that ahead of time.
+  let preparing = null;
+  const prepare = () => (preparing = preparing || renderer.compileAsync(scene, rig.cam).catch(() => {}).then(() => { S.ready = true; }));
+  function showFlat(on) {
+    S.flat = on; flatU.uFlat.value = on ? 1 : 0; rig.flat = on ? flat : null; flat.held = rig.held;
+    globeOnly.visible = !on; sheet.visible = on; if (!on) flat.hide(); else flat.update(0);
+    film.final.uniforms.corners.value = on ? 0.15 : 0.42; S.snap = true; S.aimed = flat.R;
+    act.close(); refill();
+  }
 
   // ---- which log we're watching ---------------------------------------------
   let asked = 0;
@@ -223,11 +247,18 @@ async function main() {
     on('trouble', (m) => { trouble = true; hud.say(m.text); });
     es.onerror = () => { if (stream === es && !ready && es.readyState === 2) { stopLive(); hud.say("Live isn't available. See README.md to set it up."); } };
   }
+  // where a point in space is on the screen, unless the Earth is in front of it
+  const onGlobe = (p) => {
+    const eye = rig.cam.position, d = v3.copy(p).sub(eye), L = d.length(); d.divideScalar(L);
+    const m = -eye.dot(d), near2 = eye.lengthSq() - m * m;
+    if (m > 0 && near2 < 0.998 && m - Math.sqrt(1 - near2) < L) return false;
+    p.project(rig.cam); p.x = (p.x * 0.5 + 0.5) * innerWidth; p.y = (0.5 - p.y * 0.5) * innerHeight; return p;
+  };
   rig.onGrab = () => { if (S.tour) { S.tour = false; state(); } if (S.riding) endRide(); };
   rig.onTap = (x, y, how) => {
     if (document.body.classList.contains('clean')) { hud.clean(false); return; }
     if (S.riding) return;
-    const a = arcs.pick(x, y, innerWidth, innerHeight, rig.cam, S.now, how === 'mouse' ? 22 : 38);
+    const a = arcs.pick(x, y, S.now, how === 'mouse' ? 22 : 38, S.flat ? (p) => flat.toScreen(p, p) : onGlobe);
     if (!a) { act.close(); return; }
     S.picked = a; arcs.u.uPick.value = a.i; hud.card(a.e);
   };
@@ -306,7 +337,7 @@ async function main() {
     const r = MANUAL ? +(Q.get('dpr') || 1) : dpr * scale;
     renderer.setPixelRatio(r); renderer.setSize(W, H, false);
     film.setSize(Math.max(2, Math.floor(W * r)), Math.max(2, Math.floor(H * r)));
-    rig.setSize(W, H);
+    rig.setSize(W, H); flat.setSize(W, H);
     rig.lift = W < 641 ? 0.10 : 0.035;
     hud.resize();
   }
@@ -339,19 +370,27 @@ async function main() {
       const a = due.shift(); if (arcs.slots[a.i] !== a) continue;
       const strong = a.special ? 2.2 : 1;
       curve(a, a.stop, v);
-      if (!turnedAway(a.e)) shield.land(); else shield.hit(v, KINDS[a.kind].color, a.lands, strong);
-      if (sound.running) { v2.copy(v).project(rig.cam); sound.hit(a.kind, v2.x * 0.8, strong); }
+      if (!turnedAway(a.e)) shield.land(); else shield.hit(S.flat ? flat.onShield(v, v3) : v, KINDS[a.kind].color, a.lands, strong);
+      if (sound.running) { const pan = S.flat ? flat.toScreen(v, v2).x / W * 2 - 1 : v2.copy(v).project(rig.cam).x; sound.hit(a.kind, pan * 0.8, strong); }
     }
 
+    // from the globe to the map and back, by way of black
+    if (S.flat !== S.wantFlat) { S.fade = MANUAL ? 0 : Math.max(0, S.fade - dt / 0.2); if (!S.fade && S.ready) showFlat(S.wantFlat); } else S.fade = MANUAL ? 1 : Math.min(1, S.fade + dt / 0.5);
+    film.final.uniforms.fade.value = ease(S.fade);
+    if (S.flat) {
+      flat.update(dt);
+      if (Math.abs(flat.R / S.aimed - 1) > 0.03) { S.aimed = flat.R; arcs.reaim(flat, S.now); due.sort((a, b) => a.lands - b.lands); }
+    }
     tour.run(dt);
-    rig.update(dt, !S.fixed && !rig.held && S.flow > 0.5 && !S.tour && !S.picked && performance.now() - rig.lastTouch > 4000);
+    rig.update(dt, !S.flat && !S.fixed && !rig.held && S.flow > 0.5 && !S.tour && !S.picked && performance.now() - rig.lastTouch > 4000);
 
     // sky for this moment, apart from what is being held
     const s = sky(day.t0 + S.t * 1000), calm = S.fixed && !S.bright;
     let drift = (0.6 + (day.t0 / 864e5 - 20808 + S.t / 86400) * 0.14) % (2 * Math.PI);          // of the clouds
-    if (S.fixed) { S.held = S.held || { gmst: s.gmst, drift }; s.gmst = S.held.gmst; drift = S.held.drift; } else S.held = null;
+    if (S.fixed || S.flat) { S.held = S.held || { gmst: s.gmst, drift }; s.gmst = S.held.gmst; drift = S.held.drift; } else S.held = null;
     dir(s.sunLat, s.sunLon, sun); dir(s.moonLat, s.moonLon, moon);
     S.day = clamp(S.day + (S.bright ? dt : -dt) / 1.3, 0, 1);
+    eu.uSun.value.copy(sun); sheet.material.uniforms.uAll.value = ease(S.day);
     if (S.day) {                           // the sun goes behind whoever is looking, a bit to the left, so all they see is in daylight
       const far = rig.cam.position.length(), lean = 0.35 * Math.asin(Math.min(1, 1 / far));
       v.copy(rig.cam.position).divideScalar(far); v2.set(-0.8, 0.6, 0).applyQuaternion(rig.cam.quaternion); v2.addScaledVector(v, -v2.dot(v)).normalize();
@@ -359,7 +398,8 @@ async function main() {
       sun.applyQuaternion(turn.identity().slerp(swing.setFromUnitVectors(sun, v), ease(S.day)));
     }
     s.still = S.fixed || S.day > 0;
-    eu.uSun.value.copy(sun); eu.uTime.value = S.now; eu.uDrift.value = drift;
+    if (!S.flat) eu.uSun.value.copy(sun);
+    eu.uTime.value = S.now; eu.uDrift.value = drift;
     aurora.u.uSun.value.copy(sun); aurora.u.uNow.value = S.now; aurora.u.uGain.value = mix(1.0, 0.55, smooth(0, 1, S.lit || 0));
     eu.uMoon.value.copy(moon).multiplyScalar(0.5 - 0.5 * sun.dot(moon));
 
@@ -373,28 +413,29 @@ async function main() {
     rig.cam.getWorldDirection(v2);
     const lit = smooth(-0.35, 0.65, v.dot(sun) * 0.75 + 0.15 * v2.dot(sun));
     S.lit = lit;
-    const expo = mix(2.3, 1.0, lit);
-    S.exposure += (expo - S.exposure) * (MANUAL && S.real < 0.1 ? 1 : 1 - Math.exp(-dt * 1.6));
+    const expo = S.flat ? 1.05 : mix(2.3, 1.0, lit);       // the map shows day and night at once, so it stays put and night gets a lift
+    S.exposure += (expo - S.exposure) * (S.snap || (MANUAL && S.real < 0.1) ? 1 : 1 - Math.exp(-dt * 1.6)); S.snap = false;
     film.final.uniforms.exposure.value = S.exposure;
-    eu.uNightGain.value = mix(1.0, 0.75, lit);
-    const gain = mix(0.62, 2.3, lit); arcs.u.uGain.value = gain; shield.uniforms.uGain.value = mix(0.75, 1.7, lit);
+    eu.uNightGain.value = S.flat ? 2.1 : mix(1.0, 0.75, lit);
+    arcs.u.uGain.value = S.flat ? 1.7 : mix(0.62, 2.3, lit); arcs.u.uCover.value = shield.uniforms.uCover.value = S.flat ? 0.8 : 0.8 * lit; shield.uniforms.uGain.value = S.flat ? 1.5 : mix(0.75, 1.7, lit);
     // held still, the stars keep one brightness while the light on the Earth comes and goes
     heavens.starMat.uniforms.gain.value = calm ? 1.2 / S.exposure : mix(1.0, 0.45, lit);
     heavens.milky.material.uniforms.gain.value = calm ? 0.12 / S.exposure : 0.08;
-    heavens.update(s, sun, moon, rig.cam, W / H, film.w / W, dt, S.exposure);
+    if (!S.flat) heavens.update(s, sun, moon, rig.cam, W / H, film.w / W, dt, S.exposure);
 
-    film.render(scene, rig.cam, S.real);
+    film.render(scene, S.flat ? flat.cam : rig.cam, S.real);
 
     // labels that follow points on the globe
     const label = (id, P, text) => {
+      if (S.flat) { flat.toScreen(P, v2); hud.pin(id, v2.x, v2.y, v2.x > 0 && v2.x < W && v2.y > 0 && v2.y < H, text); return; }
       const c = rig.cam.position, hid = v.copy(P).sub(c), L = hid.length(); hid.divideScalar(L);
       const b = -c.dot(hid), near2 = c.lengthSq() - b * b, blocked = b > 0 && near2 < 0.9995 && b - Math.sqrt(1 - near2) < L - 0.004;
       v2.copy(P).project(rig.cam);
       hud.pin(id, (v2.x * 0.5 + 0.5) * W, (0.5 - v2.y * 0.5) * H, !blocked && v2.z < 1 && Math.abs(v2.x) < 1 && Math.abs(v2.y) < 1 && L < 3.6, text);
     };
-    label('pin-server', v.copy(shield.S).multiplyScalar(1.004).clone());
+    label('pin-server', S.flat ? flat.spot : v.copy(shield.S).multiplyScalar(1.004).clone());
     const who = S.picked || (S.riding && S.now < S.riding.arc.t0 + 1.2 && S.riding.arc);
-    if (who) label('pin-from', who.A, who.e.city.name); else hud.pin('pin-from', 0, 0, false);
+    if (who) label('pin-from', S.flat ? who.a : who.A, who.e.city.name); else hud.pin('pin-from', 0, 0, false);
     hud.tick(S.t, S.idx, S.real * 1000);
   }
 
@@ -416,21 +457,25 @@ async function main() {
   }
 
   addEventListener('resize', size);
-  hud.show(); size(); state(); refill();
+  hud.show(); size();
+  if (S.wantFlat) { const at = map.length === 3 ? map : (Q.get('flat') || '').split(',').map(Number); S.tour = false; if (at.length === 3 && at.every(Number.isFinite)) flat.set(at); showFlat(true); }
+  state(); refill();
   // open on the far side with the sun behind the Earth, then swing around
   const open = sky(day.t0 + S.t * 1000);
   Object.assign(rig.now, { lat: -open.sunLat - 4, lon: open.sunLon + 180 - 11, range: 2.5, tilt: 0, heading: -12 }); Object.assign(rig.want, rig.now);
   if (S.fixed) { const [lat, lon, range, tilt, heading] = view; Object.assign(rig.now, { lat, lon, range, tilt, heading }); Object.assign(rig.want, rig.now); rig.userTilt = true; }
   if (Q.has('cam')) { const [lat, lon, range, tilt, heading] = Q.get('cam').split(',').map(Number); Object.assign(rig.now, { lat, lon, range, tilt: tilt || 0, heading: heading || 0 }); Object.assign(rig.want, rig.now); rig.userTilt = true; }
-  window.globe = { S, rig, arcs, shield, film, act, ride, frame, size, hud, renderer, tour, sound, eu, get day() { return day; }, get scale() { return scale; } };
+  window.globe = { S, rig, flat, sheet, globeOnly, due, curve, arcs, shield, film, act, ride, frame, size, hud, renderer, tour, sound, eu, get day() { return day; }, get scale() { return scale; } };
   if (WEB || location.protocol === 'file:' || window.GLOBE_PACK) hud.can({ live: false, files: false });   // WEB: set by tools/build.mjs
   else fetch('api/about').then((r) => r.json()).then((a) => { hud.can({ live: a.live, files: a.geo }); if (Q.has('live') && a.live) goLive(); }).catch(() => hud.can({ live: false, files: false }));
   frame(1 / 60);
   document.getElementById('load').classList.add('done');
   document.body.dataset.ready = '1';
   if (MANUAL) return;
+  setTimeout(prepare, 4000);
   requestAnimationFrame((t) => { last = t; loop(t); });
-  let silent = true; sound.arm(() => { silent = false; hud.say(''); });
-  setTimeout(() => { if (silent && sound.on) hud.say(`${matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click'} anywhere for sound`); }, 1500);
+  let silent = true; sound.arm(() => { silent = false; hud.unhint(); });
+  const hint = () => { if (silent && sound.on && !hud.hint(`${matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click'} anywhere for sound`)) setTimeout(hint, 1000); };
+  setTimeout(hint, 1500);
 }
 main().catch((e) => { console.error(e); document.getElementById('loadmsg').textContent = e.plain ? e.message : 'Something went wrong while starting: ' + e.message; });

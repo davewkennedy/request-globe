@@ -101,12 +101,19 @@ something. It doesn't mean anyone got in.
 - **Sound** is on. Browsers hold it back until your first click, tap or key
   press. The Sound button turns it off, and it stays off next time.
 
-The cog at the bottom right has two settings. Both are remembered.
+The cog at the bottom right has three settings. They're all remembered.
 
+- **Flat Earth** swaps the globe for a map of the whole world. Drag to move
+  it, and zoom with the wheel or a pinch. The map goes on forever to the
+  sides. Fixed view, the tour and "Ride along" are for the globe, so they
+  wait until you switch back.
 - **Fixed view** holds the Earth and the stars still, which is easier on
   the eyes at high speed and makes a steadier video. You can still turn the
   Earth by hand. The sun and moon aren't drawn, because they'd whip past.
-- **Day and night** can be turned off for daylight everywhere.
+- **Day and night** can be turned off for daylight everywhere, on the globe
+  and on the map.
+
+![The same attacks on the flat map, with night over the Americas](docs/flat.jpg)
 
 ## Set up live
 
@@ -134,6 +141,9 @@ so day and night fall in the right places. The clouds are a real satellite
 photo from 24 September 2023, patched with another where the sun glared off
 the sea. The northern lights and the lightning are made up.
 
+The arcs show where a request came from, not the route it took. The flat
+map is a Mercator map, so land near the poles looks much bigger than it is.
+
 ## Change the code
 
 `npm run build` after any change. Two options for `node tools/build.mjs`:
@@ -145,7 +155,8 @@ the sea. The northern lights and the lightning are made up.
 
 The 3D drawing is in `src`, with one file per part: `earth.js`,
 `atmosphere.js`, `sky.js`, `aurora.js`, `arcs.js`, `shield.js` and
-`post.js`. Logs are read and sorted in `logs.js`. The timeline is in
+`post.js`. The flat map is in `flat.js`, and the globe's camera is in
+`camera.js`. Logs are read and sorted in `logs.js`. The timeline is in
 `timeline.js`, and the other controls are in `hud.js`.
 
 ## Credits

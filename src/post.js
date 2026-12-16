@@ -51,7 +51,7 @@ export class Film {
       { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
     this.final = mat(/* glsl */`
       varying vec2 vUv;
-      uniform sampler2D t, bloom; uniform float exposure, strength, time, fade, aspect; uniform vec2 px;${BROKEN}
+      uniform sampler2D t, bloom; uniform float exposure, strength, time, fade, aspect, corners; uniform vec2 px;${BROKEN}
       // ACES filmic curve (Stephen Hill's fit)
       vec3 aces(vec3 v) {
         v = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * v;
@@ -61,12 +61,12 @@ export class Film {
       float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
       void main() {
         vec2 c = vUv - 0.5; float r2 = dot(c * vec2(aspect, 1.0), c * vec2(aspect, 1.0));
-        vec2 ca = c * r2 * 0.0022;                       // a trace of lens fringing at the corners
+        vec2 ca = c * r2 * 0.0052 * corners;             // a trace of lens fringing out there too
         vec3 col = vec3(texture2D(t, vUv + ca).r, texture2D(t, vUv).g, texture2D(t, vUv - ca).b);
         vec3 bl = texture2D(bloom, vUv).rgb;
         if (broken(col)) col = bl;                       // never show a hole: use the glow around it
         col = mix(col, bl, strength);
-        col *= exposure * (1.0 - 0.42 * smoothstep(0.12, 1.1, r2));
+        col *= exposure * (1.0 - corners * smoothstep(0.12, 1.1, r2));        // darker toward the corners
         col = aces(col * 1.2);
         col = max(mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, 1.10), 0.0);
         col = mix(12.92 * col, 1.055 * pow(max(col, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, col));
@@ -75,7 +75,7 @@ export class Film {
         gl_FragColor = vec4(col * fade, 1.0);
       }`, {
       t: { value: null }, bloom: { value: null }, exposure: { value: 1 }, strength: { value: 0.10 }, time: { value: 0 },
-      fade: { value: 1 }, aspect: { value: 1 }, px: { value: new THREE.Vector2() } });
+      fade: { value: 1 }, aspect: { value: 1 }, corners: { value: 0.42 }, px: { value: new THREE.Vector2() } });
   }
   setSize(w, h) {
     this.w = w; this.h = h;
