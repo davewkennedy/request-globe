@@ -27,10 +27,20 @@ const GREY = new Set(['night', 'clouds', 'water', 'nightInset']), COLOR = new Se
 let loaded = 0;
 const step = () => { loaded++; document.getElementById('loadbar').style.width = `${Math.round(loaded / (Object.keys(FILES).length + 1) * 100)}%`; };
 
+// One bad packet can end a download, and every other one sharing its
+// connection. So try each file a few times before giving up.
+async function again(get) {
+  for (let n = 1; ; n++) {
+    try { return await get(); } catch {
+      if (n === 6) throw Object.assign(new Error("Couldn't download everything. Check your connection, then reload the page."), { plain: true });
+      await new Promise((r) => setTimeout(r, 300 * n));
+    }
+  }
+}
 async function loadTextures(max) {
   const tex = {};
   await Promise.all(Object.entries(FILES).map(async ([k, f]) => {
-    const img = new Image(); img.src = url(f); await img.decode();
+    const img = await again(async () => { const i = new Image(); i.src = url(f); await i.decode(); return i; });
     const t = new THREE.Texture(img);
     if (GREY.has(k)) t.format = THREE.RedFormat;
     if (COLOR.has(k)) t.colorSpace = THREE.SRGBColorSpace;
@@ -41,7 +51,7 @@ async function loadTextures(max) {
   return tex;
 }
 async function loadStars() {
-  const b = await (await fetchAny(url('stars.bin'))).arrayBuffer(); step();
+  const b = await again(async () => { const r = await fetchAny(url('stars.bin')); if (!r.ok) throw new Error(r.status); return r.arrayBuffer(); }); step();
   return new Float32Array(b);
 }
 // a page opened straight from disk may not fetch(), even from inside itself
@@ -379,4 +389,4 @@ async function main() {
   let silent = true; sound.arm(() => { silent = false; hud.say(''); });
   setTimeout(() => { if (silent && sound.on) hud.say(`${matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click'} anywhere for sound`); }, 1500);
 }
-main().catch((e) => { console.error(e); document.getElementById('loadmsg').textContent = 'Something went wrong while starting: ' + e.message; });
+main().catch((e) => { console.error(e); document.getElementById('loadmsg').textContent = e.plain ? e.message : 'Something went wrong while starting: ' + e.message; });
