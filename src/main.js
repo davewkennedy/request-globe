@@ -11,7 +11,7 @@ import { FlatMap, flatU } from './flat.js';
 import { Hud, SPEEDS } from './hud.js';
 import { Sound } from './audio.js';
 import { SERVER, KINDS, makeDay, firstAfter, turnedAway } from './traffic.js';
-import { Reader, loadGeo, readLogs, fromFiles, fromFolder, fromDrop, toDay } from './logs.js';
+import { Reader, loadGeo, readLogs, fromFiles, fromHandles, fromFolder, fromDrop, toDay } from './logs.js';
 
 const Q = new URLSearchParams(location.search);
 const phone = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
@@ -167,6 +167,12 @@ async function main() {
     demo() { stopLive(); setDay(demo, 'demo', 0.35 * 3600); },
     files(list, folder) { read(async () => fromFiles(list, folder), folder); },
     drop(entries) { read((tell) => fromDrop(entries, tell), entries.some((e) => e.isDirectory)); },
+    // the newer pickers can open a file again, so they can read a log that's in use
+    async open() {
+      let list = null;
+      try { list = window.showOpenFilePicker && await showOpenFilePicker({ id: 'logs', multiple: true }); } catch (e) { if (e.name === 'AbortError') return; }
+      if (list) read(async () => fromHandles(list)); else document.getElementById('file').click();
+    },
     async folder() {
       let dir = null;
       try { dir = window.showDirectoryPicker && await showDirectoryPicker({ id: 'logs' }); } catch (e) { if (e.name === 'AbortError') return; }

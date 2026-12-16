@@ -165,6 +165,8 @@ const OTHER = /\.(html?|css|m?js|ts|json|xml|ya?ml|md|csv|tsv|pdf|docx?|xlsx?|pp
 const num = (n) => n.toLocaleString('en-US'), some = (n, one, many) => `${num(n)} ${n === 1 ? one : many}`;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
+const opened = (h) => ({ name: h.name, get: () => h.getFile() });
+export const fromHandles = (list) => list.map(opened);
 export const fromFiles = (list, folder) => [...list].filter((f) => !folder || !OTHER.test(f.name)).map((f) => ({ name: f.name, get: () => f }));
 
 // everything in a folder, however deep
@@ -174,7 +176,7 @@ export async function fromFolder(dir, tell) {
     for await (const h of d.values()) {
       if (performance.now() - at > 100) { at = performance.now(); tell(`Reading the folder: ${some(out.length, 'file', 'files')} so far`); }
       if (h.kind === 'directory') { try { await walk(h); } catch { /* not allowed in there */ } }
-      else if (!OTHER.test(h.name)) out.push({ name: h.name, get: () => h.getFile() });
+      else if (!OTHER.test(h.name)) out.push(opened(h));
     }
   };
   await walk(dir);

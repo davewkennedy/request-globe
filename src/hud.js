@@ -64,7 +64,7 @@ export class Hud {
     $('s-flat').onclick = () => act.flat();
     $('s-fixed').onclick = () => act.fixed();
     $('s-light').onclick = () => act.light();
-    $('m-file').onclick = () => $('file').click();
+    $('m-file').onclick = () => { menu(); act.open(); };
     $('m-folder').onclick = () => { menu(); act.folder(); };
     for (const id of ['file', 'folder']) $(id).onchange = (e) => { menu(); if (e.target.files.length) act.files([...e.target.files], id === 'folder'); e.target.value = ''; };
     addEventListener('pointerdown', (e) => { if (menu.open() && !e.target.closest('.menu, #logs, #speed, #gear')) menu(); }, true);
