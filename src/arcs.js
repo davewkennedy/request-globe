@@ -153,12 +153,12 @@ export class Arcs {
         if (iP.z > 0.995 || age < 0.0 || age > life) return;
         vec3 hit = along(iP.z), n = normalize(hit - uServer), down = normalize(hit);
         vec3 t1 = normalize(cross(n, vec3(0.31, 0.9, 0.2)));
-        if (uFlat > 0.5) { n = normalize(hit - vec3(uSpot.xy, 0.0)); t1 = vec3(-n.y, n.x, 0.0); down = vec3(0.0, uSpot.z * 16.0, 0.0); }
+        if (uFlat > 0.5) { n = normalize(hit - vec3(uSpot.xy, 0.0)); t1 = vec3(-n.y, n.x, 0.0); down = vec3(0.0, uSpot.z * 32.0, 0.0); }
         vec3 t2 = cross(n, t1);
-        float an = r1(k) * 6.2831853, sp = (0.02 + 0.10 * r1(k + 9.0) * r1(k + 5.0)) * (uFlat > 0.5 ? uSpot.z * 19.0 : 1.0), out_ = 0.15 + 0.9 * r1(k + 17.0);
+        float an = r1(k) * 6.2831853, sp = (0.01 + 0.05 * r1(k + 9.0) * r1(k + 5.0)) * (uFlat > 0.5 ? uSpot.z * 38.0 : 1.0), out_ = 0.15 + 0.9 * r1(k + 17.0);
         vec3 v = (t1 * cos(an) + t2 * sin(an)) * sp + n * sp * out_;
         float drag = (1.0 - exp(-age * 3.2)) / 3.2;
-        vec3 p = hit + v * drag * 1.9 - down * age * age * 0.012;
+        vec3 p = hit + v * drag * 1.9 - down * age * age * 0.006;
         vec3 pv = p + v * 0.035 * exp(-age * 3.2);
         vec4 c = seen(p), c2 = seen(pv);
         vec2 d = (c2.xy / max(c2.w, 1e-4) - c.xy / max(c.w, 1e-4)) * uPx; float L = length(d); d = L > 1e-5 ? d / L : vec2(1.0, 0.0);
@@ -185,7 +185,7 @@ export class Arcs {
         float land = position.z, age = uNow - iP.x - land * iP.y * iP.z;
         if (age < 0.0 || age > 1.3 || (land > 0.5 && iP.z < 0.995)) return;
         vec3 n = land > 0.5 ? iB : iA, e = normalize(cross(vec3(0.0, 1.0, 0.0), n)), m = cross(n, e);
-        float s = land > 0.5 ? 0.026 : 0.022;
+        float s = land > 0.5 ? 0.013 : 0.022;
         vec3 p = n * 1.0035 + (e * position.x + m * position.y) * s;
         if (uFlat > 0.5) p = land > 0.5 ? standing((uEast * position.x + uNorth * position.y) * uSpot.z * 0.55, iB) : vec3(onMap(n) + position.xy * s * uRing, 0.0);
         gl_Position = seen(p);

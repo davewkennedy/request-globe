@@ -1,11 +1,11 @@
-// The shield: hundreds of hexagonal panels over the server. Each hit
+// The shield: a couple of hundred hexagonal panels over the server. Each hit
 // lights the panels near it and sends a ripple across the rest. (It stands
 // for something dull and true: the server has no such file, so it says 404.)
 import * as THREE from 'three';
 import { dir } from './geo.js';
 import { FLAT_GLSL, flatU } from './flat.js';
 
-export const SHIELD_R = 0.0525;
+export const SHIELD_R = 0.02625;
 
 function panels(detail) {
   // Corners of a finely divided 20-sided ball become panel centers, and the
@@ -27,7 +27,7 @@ function panels(detail) {
 
 export function makeShield(server, quality) {
   const S = dir(server.lat, server.lon);
-  const { verts, around } = panels(quality.high ? 7 : 6);
+  const { verts, around } = panels(quality.high ? 5 : 4);
   const pos = [], cell = [], edge = [];
   const u = new THREE.Vector3(), v = new THREE.Vector3(), d = new THREE.Vector3();
   verts.forEach((c, i) => {
@@ -117,8 +117,8 @@ export function makeShield(server, quality) {
         u = vec2(position.x, position.y);
         vec3 p = uS * (1.0 + position.y * 0.30 * uUp);
         vec3 side = normalize(cross(uS, cameraPosition - p));
-        p += side * position.x * 0.0062;
-        if (uFlat > 0.5) p = standing(uS * position.y * uSpot.z * 4.6 * uUp, uS) + vec3(position.x * min(uSpot.z * 0.14, uRing * 0.0079), 0.0, 0.0);
+        p += side * position.x * 0.0042;
+        if (uFlat > 0.5) p = standing(uS * position.y * uSpot.z * 9.2 * uUp, uS) + vec3(position.x * min(uSpot.z * 0.28, uRing * 0.0079), 0.0, 0.0);
         gl_Position = seen(p);
       }`,
     fragmentShader: /* glsl */`
@@ -139,7 +139,7 @@ export function makeShield(server, quality) {
       ${FLAT_GLSL}
       uniform vec3 uS, uE, uN; varying vec2 u;
       void main() {
-        u = position.xy; vec3 o = uE * u.x + uN * u.y, p = normalize(uS + o * 0.020) * 1.0028;
+        u = position.xy; vec3 o = uE * u.x + uN * u.y, p = normalize(uS + o * 0.010) * 1.0028;
         if (uFlat > 0.5) p = standing(o * uSpot.z * 0.40, uS);
         gl_Position = seen(p);
       }`,

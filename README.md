@@ -104,6 +104,8 @@ something. It doesn't mean anyone got in.
   but the Earth.
 - **Sound** is on. Browsers hold it back until your first click, tap or key
   press. The Sound button turns it off, and it stays off next time.
+  Minimized or behind another window, it plays on and you still hear it.
+  The copy on a website goes quiet.
 
 When the log runs out, a card sums it up: how many requests, from how many
 countries, the busiest day, and how many probes and attacks got a page

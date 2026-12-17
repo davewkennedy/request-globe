@@ -144,7 +144,7 @@ vec3 ground(vec3 P, vec3 C, vec3 V) {
 
   // light thrown on the ground by hits on the shield
   float sd = distance(N0, uServer);
-  col += uFlash.rgb * uFlash.a * exp(-sd * sd * 160.0) * (0.02 + alb * 1.5 + ca * 0.22 * (0.25 + 1.1 * fine) * (0.4 + dens));
+  col += uFlash.rgb * uFlash.a * exp(-sd * sd * 640.0) * (0.02 + alb * 1.5 + ca * 0.22 * (0.25 + 1.1 * fine) * (0.4 + dens));
   return col;
 }
 `;

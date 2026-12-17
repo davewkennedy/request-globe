@@ -31,10 +31,12 @@ export class Sound {
     this.build(); this.level();
     this.ctx.resume().then(() => { if (this.disarm) { this.disarm(); this.disarm = null; this.heard(); } });
   }
-  // up when it's on and you're looking, otherwise down and then asleep
+  // Up when it's on, otherwise down and then asleep. The website's copy also
+  // goes quiet when you look away. The copy you run yourself plays on, so it
+  // can be listened to with its window minimized or behind another.
   level() {
     if (!this.out) return;
-    const up = this.on && !document.hidden, c = this.ctx;
+    const up = this.on && (!WEB || !document.hidden), c = this.ctx;
     clearTimeout(this.rest);
     if (up) c.resume(); else this.rest = setTimeout(() => c.suspend(), 900);
     this.out.gain.setTargetAtTime(up ? 0.8 : 0, c.currentTime, up ? 0.4 : 0.15);
@@ -73,9 +75,10 @@ export class Sound {
     try { localStorage.setItem(HUM, this.humming ? 'on' : 'off'); } catch { /* fine */ }
     if (this.hum) this.hum.gain.setTargetAtTime(this.humming ? LOUD : 0, this.ctx.currentTime, 0.25);
   }
-  hit(kind, pan, strength = 1) {
+  // delay: how long from now it sounds (out of sight they come in batches)
+  hit(kind, pan, strength = 1, delay = 0) {
     if (!this.on || !this.running) return;
-    const c = this.ctx, t = c.currentTime;
+    const c = this.ctx, t = c.currentTime + delay;
     if (t < this.next && strength <= 1) return;
     this.next = t + 0.055 + Math.random() * 0.03;
     const p = c.createStereoPanner(); p.pan.value = Math.max(-0.9, Math.min(0.9, pan));

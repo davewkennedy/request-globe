@@ -305,7 +305,7 @@ async function main() {
     const arc = launch(e, S.now + (opt.lead ?? 1.5), { dur: secs, lift });
     arc.special = true; S.riding = { arc, speed: S.speed }; S.speed = Math.min(S.speed, 30); S.playing = true;
     const L = ang * (1 + lift), gap = 0.15 / L, up = new THREE.Vector3(), ahead = new THREE.Vector3(), m = new THREE.Matrix4(), side = new THREE.Vector3();
-    const endGap = Math.max(gap, (SHIELD_R + 0.11) / L);
+    const endGap = (SHIELD_R + 0.06) / L;                 // in close at the end, to see the shield
     const at = (t, out) => { if (t >= 0) return curve(arc, Math.min(t, 1), out); curve(arc, 0, out); curve(arc, 0.01, ahead).sub(out).multiplyScalar(-t / 0.01); return out.sub(ahead).normalize().multiplyScalar(1.0); };
     const flip = e.seed > 0.5 ? 1 : -1;
     rig.startRide({
@@ -316,7 +316,7 @@ async function main() {
         const ct = Math.min(h, arc.stop) - back;
         at(ct, p); up.copy(p).normalize();
         at(Math.max(0, Math.min(h, arc.stop)) + 0.02, v2); side.copy(v2).sub(p).cross(up).normalize();
-        p.addScaledVector(up, 0.046 + 0.014 * near).addScaledVector(side, flip * (0.020 + 0.045 * near));
+        p.addScaledVector(up, 0.046 - 0.006 * near).addScaledVector(side, flip * (0.020 + 0.022 * near));
         if (p.length() < 1.035) p.setLength(1.035);
         at(clamp(h, 0.02, arc.stop) + 0.01, v2); ahead.copy(v2).sub(p); const D = ahead.length(); ahead.divideScalar(D);
         const slope = ahead.dot(up); ahead.addScaledVector(up, -slope).normalize();        // level
@@ -338,10 +338,10 @@ async function main() {
     i: -1, next: 0, left: 0, move: {},
     shots: [
       { lat: 20, lon: -104, range: 3.0, tilt: 0, secs: 6, hold: 9, move: { lon: -0.9 } },
-      { lat: 34.0, lon: -116.6, range: 0.80, tilt: 64, heading: 24, secs: 6, hold: 12, move: { heading: -2.2 } },
+      { lat: 34.25, lon: -116.6, range: 0.58, tilt: 64, heading: 24, secs: 6, hold: 12, move: { heading: -2.2 } },
       { ride: true },
       { lat: 12, lon: -138, range: 2.3, tilt: 14, heading: 18, secs: 5.5, hold: 9, move: { lon: 1.1 } },
-      { lat: 35.6, lon: -116.6, range: 0.62, tilt: 72, heading: 200, secs: 6, hold: 12, move: { heading: 2.0 } },
+      { lat: 35.4, lon: -116.6, range: 0.45, tilt: 72, heading: 200, secs: 6, hold: 12, move: { heading: 2.0 } },
       { ride: true },
       { lat: 34, lon: -62, range: 3.1, tilt: 0, secs: 6, hold: 9, move: { lon: -1.2 } },
     ],
@@ -385,7 +385,7 @@ async function main() {
     if (side) film.final.uniforms.side.value.set(edge - 26 / W, edge); else film.final.uniforms.side.value.set(2, 3);
   }
 
-  function frame(dt) {
+  function frame(dt, unseen) {
     S.real += dt;
     const want = S.playing && !S.picked ? 1 : 0;
     S.flow += (want - S.flow) * (1 - Math.exp(-dt * (want ? 4 : 9))); if (Math.abs(want - S.flow) < 0.004) S.flow = want;
@@ -414,7 +414,9 @@ async function main() {
       const strong = a.special ? 2.2 : 1;
       curve(a, a.stop, v);
       if (!turnedAway(a.e)) shield.land(); else shield.hit(S.flat ? flat.onShield(v, v3) : v, KINDS[a.kind].color, a.lands, strong);
-      if (sound.running) { const pan = S.flat ? flat.toScreen(v, v2).x / W * 2 - 1 : v2.copy(v).project(rig.cam).x; sound.hit(a.kind, pan * 0.8, strong); }
+      // Out of sight the timer may come only once a second, so each sound is
+      // put where its arc landed within that second, a moment from now.
+      if (sound.running) { const pan = S.flat ? flat.toScreen(v, v2).x / W * 2 - 1 : v2.copy(v).project(rig.cam).x; sound.hit(a.kind, pan * 0.8, strong, unseen ? clamp(a.lands - (S.now - d), 0, 2) : 0); }
     }
 
     // from the globe to the map and back, by way of black
@@ -466,6 +468,7 @@ async function main() {
     heavens.milky.material.uniforms.gain.value = calm ? 0.12 / S.exposure : 0.08;
     if (!S.flat) heavens.update(s, sun, moon, rig.cam, W / H, film.w / W, dt, S.exposure);
 
+    if (unseen) return;                    // out of sight: the log and its sounds go on, but nothing is drawn
     film.render(scene, S.flat ? flat.cam : rig.cam, S.real);
 
     // labels that follow points on the globe
@@ -476,16 +479,16 @@ async function main() {
       v2.copy(P).project(rig.cam);
       hud.pin(id, (v2.x * 0.5 + 0.5) * W, (0.5 - v2.y * 0.5) * H, !blocked && v2.z < 1 && Math.abs(v2.x) < 1 && Math.abs(v2.y) < 1 && L < 3.6, text);
     };
-    label('pin-server', S.flat ? flat.spot : v.copy(shield.S).multiplyScalar(1.004).clone());
     const who = S.picked || (S.riding && S.now < S.riding.arc.t0 + 1.2 && S.riding.arc);
     if (who) label('pin-from', S.flat ? who.a : who.A, who.e.city.name); else hud.pin('pin-from', 0, 0, false);
     hud.tick(S.t, S.idx, S.real * 1000);
   }
 
-  let last = 0;
+  let last = 0, away = 0;                  // away: the timer that plays on out of sight
   function loop(ts) {
     requestAnimationFrame(loop);
     const ms = ts - last; last = ts;
+    if (away) return;
     if (ms > 400) { frame(1 / 60); return; }
     frame(Math.min(ms, 60) / 1000);
     if (S.busy) sharp.rest(); else if (sharp.frame(ms)) size();
@@ -510,6 +513,13 @@ async function main() {
   if (MANUAL) return;
   setTimeout(prepare, 4000);
   requestAnimationFrame((t) => { last = t; loop(t); });
+  // Out of sight, the browser stops drawing the page. The copy you run
+  // yourself plays on with a timer instead, ten times a second, without
+  // drawing, so the sounds go on with the window minimized.
+  if (!WEB) document.addEventListener('visibilitychange', () => {
+    clearInterval(away); away = 0; let at = performance.now();
+    if (document.hidden) away = setInterval(() => { const t = performance.now(); frame(Math.min(2, (t - at) / 1000), true); at = t; }, 100);
+  });
   let silent = true; sound.arm(() => { silent = false; hud.unhint(); });
   const hint = () => { if (silent && sound.on && !hud.hint(`${matchMedia('(pointer: coarse)').matches ? 'Tap' : 'Click'} anywhere for sound`)) setTimeout(hint, 1000); };
   setTimeout(hint, 1500);

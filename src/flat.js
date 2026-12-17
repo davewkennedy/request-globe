@@ -15,7 +15,7 @@ const TILT = 35 * RAD, SQUASH = Math.sin(TILT);
 // What every shader needs to know to draw on the map
 export const flatU = {
   uFlat: { value: 0 }, uShift: { value: 0 }, uLon: { value: 0 }, uRing: { value: 1 },
-  uSpot: { value: new THREE.Vector4(0, 0, 0.078, SQUASH) },                // the server, the shield's size, and how far it leans
+  uSpot: { value: new THREE.Vector4(0, 0, 0.039, SQUASH) },                // the server, the shield's size, and how far it leans
   uEast: { value: new THREE.Vector3() }, uNorth: { value: new THREE.Vector3() },
   uEye: { value: new THREE.Vector4() },                                    // toward the viewer, and how faint the shield's lines get
   uView: { value: new THREE.Vector4(0, 0, 1, 1) }, uEdge: { value: new THREE.Vector2(TOP, BOTTOM) },
@@ -53,7 +53,7 @@ export class FlatMap {
     this.eye = this.S.clone().multiplyScalar(SQUASH).addScaledVector(this.N, -Math.cos(TILT));
     flatU.uLon.value = this.lon; flatU.uEast.value.copy(this.E); flatU.uNorth.value.copy(this.N);
     this.want = null; this.now = null;                                     // the middle of the view, and map units per pixel
-    this.vel = { x: 0, y: 0 }; this.held = false; this.rest = 0; this.twins = []; this.R = 0.078;
+    this.vel = { x: 0, y: 0 }; this.held = false; this.rest = 0; this.twins = []; this.R = 0.039;
   }
   // The map repeats sideways, so what's drawn on it has to as well
   repeat(meshes) {
@@ -125,7 +125,7 @@ export class FlatMap {
     this.cam.projectionMatrix.set(D / hw, 0, 0, -D * x / hw, 0, D / hh, 0, -D * n.y / hh, 0, 0, 0, 0, 0, 0, 0, D);
     this.cam.projectionMatrixInverse.identity();                           // it has none, and nothing here needs it
     // the shield grows as you zoom in, but not as fast as the map does
-    this.R = clamp(this.w / 66, 16, 32) * Math.pow(z, 0.7) * n.u;
+    this.R = clamp(this.w / 132, 8, 16) * Math.pow(z, 0.7) * n.u;
     flatU.uSpot.value.set(this.spot.x, this.spot.y, this.R, SQUASH);
     flatU.uEye.value.set(this.eye.x, this.eye.y, this.eye.z, mix(0.6, 1, smooth(1, 5, z)));
     flatU.uRing.value = Math.max(1, 9 * n.u / 0.022);
