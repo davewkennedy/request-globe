@@ -14,7 +14,7 @@ const V3 = THREE.Vector3;
 const a = new V3(), b = new V3();
 
 export function curve(arc, t, out = new V3()) {
-  if (arc.a) return bow(arc.a, arc.b, t, arc.e.seed, out);                 // on the flat map
+  if (arc.a) return bow(arc.a, arc.b, t, arc.seed, out);                   // on the flat map
   const { A, B, ang, lift } = arc;
   const s = Math.sin(ang) || 1e-6;
   const k = Math.sin((1 - t) * ang) / s, m = Math.sin(t * ang) / s;
@@ -28,7 +28,9 @@ ${BOW_GLSL}
 uniform float uNow;
 attribute vec3 iA, iB, iCol;
 attribute vec4 iP;       // launch time, seconds in flight, where it stops, lift
-attribute vec2 iQ;       // random, kind
+attribute vec3 iQ;       // random, kind, 1 for a redirect bouncing back
+// A bounce that was followed only hops back a little: it fades on the way.
+float fading(float h) { return iQ.z > 0.5 && iP.z < 0.995 ? 1.0 - smoothstep(0.3, 1.0, h / iP.z) : 1.0; }
 vec3 along(float t) {
   t = clamp(t, 0.0, 1.0); vec3 p;
   if (uFlat > 0.5) p = bow(onMap(iA), onMap(iB), t, iQ.x);
@@ -51,7 +53,7 @@ export class Arcs {
       iB: new THREE.InstancedBufferAttribute(new Float32Array(N * 3), 3),
       iCol: new THREE.InstancedBufferAttribute(new Float32Array(N * 3), 3),
       iP: new THREE.InstancedBufferAttribute(new Float32Array(N * 4).fill(-1e6), 4),
-      iQ: new THREE.InstancedBufferAttribute(new Float32Array(N * 2), 2),
+      iQ: new THREE.InstancedBufferAttribute(new Float32Array(N * 3), 3),
     };
     for (const k in this.attr) this.attr[k].setUsage(THREE.DynamicDrawUsage);
     this.u = {
@@ -108,7 +110,7 @@ export class Arcs {
         gl_Position = c;
         float fall = exp(-back * 5.2) * 1.0 + exp(-back * 1.7) * 0.16;
         fall *= smoothstep(1.0, 0.75, back) * smoothstep(0.0, 0.03, t + 0.01);
-        float a = fall * 1.75 + picked * 0.9;
+        float a = (fall * 1.75 + picked * 0.9) * fading(h);
         vC = vec4(iCol, a * (iQ.y > ${LOUDER} ? 1.25 : iQ.y < ${QUIETER} ? 0.80 : 1.0));
         vV = position.y;
       }`, /* glsl */`
@@ -130,7 +132,7 @@ export class Arcs {
         vec4 c = seen(along(h));
         float w = clamp(24.0 / c.w, 7.0, 42.0) * uDpr;
         c.xy += position.xy * w / uPx * c.w; gl_Position = c;
-        vC = mix(iCol, vec3(1.0), 0.25) * smoothstep(0.0, 0.05, h) * (iQ.y > ${LOUDER} ? 1.3 : 1.0);
+        vC = mix(iCol, vec3(1.0), 0.25) * smoothstep(0.0, 0.05, h) * fading(h) * (iQ.y > ${LOUDER} ? 1.3 : 1.0);
       }`, /* glsl */`
       varying vec2 vU; varying vec3 vC; uniform float uDim, uGain, uCover;
       void main() {
@@ -154,7 +156,7 @@ export class Arcs {
       void main() {
         vU = position.xy; vC = vec3(0.0); gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         float age = uNow - iP.x - iP.y * iP.z, life = 0.45 + 0.75 * r1(k + 3.0);
-        if (iP.z > 0.995 || age < 0.0 || age > life) return;
+        if (iP.z > 0.995 || iQ.z > 0.5 || age < 0.0 || age > life) return;
         vec3 hit = along(iP.z), n = normalize(hit - uServer), down = normalize(hit);
         vec3 t1 = normalize(cross(n, vec3(0.31, 0.9, 0.2)));
         if (uFlat > 0.5) { n = normalize(hit - vec3(uSpot.xy, 0.0)); t1 = vec3(-n.y, n.x, 0.0); down = vec3(0.0, uSpot.z * 32.0, 0.0); }
@@ -176,7 +178,8 @@ export class Arcs {
       void main() { float r = dot(vU, vU); if (r > 1.0) discard; gl_FragColor = vec4(vC * exp(-r * 3.2) * uDim * uGain, 0.0); }`);
   }
 
-  // a ring on the ground where it set off, and one where it lands
+  // a ring on the ground where it set off, and one where it lands. A bounce
+  // sets off from the server, so it only gets the second: back home.
   pings() {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0, -1, -1, 1, 1, -1, 1, 1, 1, 1, -1, 1, 1], 3));
@@ -187,11 +190,12 @@ export class Arcs {
       void main() {
         vU = position.xy; vC = vec4(0.0); gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
         float land = position.z, age = uNow - iP.x - land * iP.y * iP.z;
-        if (age < 0.0 || age > 1.3 || (land > 0.5 && iP.z < 0.995)) return;
+        bool atServer = land > 0.5 && iQ.z < 0.5;
+        if (age < 0.0 || age > 1.3 || (land > 0.5 && iP.z < 0.995) || (land < 0.5 && iQ.z > 0.5)) return;
         vec3 n = land > 0.5 ? iB : iA, e = normalize(cross(vec3(0.0, 1.0, 0.0), n)), m = cross(n, e);
-        float s = land > 0.5 ? 0.013 : 0.022;
+        float s = atServer ? 0.013 : 0.022;
         vec3 p = n * 1.0035 + (e * position.x + m * position.y) * s;
-        if (uFlat > 0.5) p = land > 0.5 ? standing((uEast * position.x + uNorth * position.y) * uSpot.z * 0.55, iB) : vec3(onMap(n) + position.xy * s * uRing, 0.0);
+        if (uFlat > 0.5) p = atServer ? standing((uEast * position.x + uNorth * position.y) * uSpot.z * 0.55, iB) : vec3(onMap(n) + position.xy * s * uRing, 0.0);
         gl_Position = seen(p);
         vC = vec4(iCol, age / 1.3);
       }`, /* glsl */`
@@ -216,7 +220,7 @@ export class Arcs {
     }
     arc.lands = arc.t0 + arc.dur * arc.stop;
   }
-  reaim(map, now) { for (const s of this.slots) if (s && s.a && s.lands > now) { this.aim(s, map); this.attr.iP.setZ(s.i, s.stop); this.dirty.add(s.i); } }
+  reaim(map, now) { for (const s of this.slots) if (s && s.a && !s.bounce && s.lands > now) { this.aim(s, map); this.attr.iP.setZ(s.i, s.stop); this.dirty.add(s.i); } }
 
   // Launch one. Returns the arc, with the moment it will arrive.
   launch(e, A, B, now, shieldR, opt = {}) {
@@ -226,16 +230,34 @@ export class Arcs {
     // spread starts a little, so a busy city looks like a place, not a point
     const j = 0.008;
     const start = A.clone().add(a.set(((seed * 91.7) % 1) - 0.5, ((seed * 57.3) % 1) - 0.5, ((seed * 23.9) % 1) - 0.5).multiplyScalar(j)).normalize();
-    const arc = { e, A: start, B: B.clone(), ang: Math.acos(clamp(start.dot(B), -1, 1)), lift, i, kind: e.kind };
+    const arc = { e, A: start, B: B.clone(), ang: Math.acos(clamp(start.dot(B), -1, 1)), lift, i, kind: e.kind, seed };
     arc.dur = opt.dur ?? (1.15 + 1.35 * ang / Math.PI) * (0.9 + 0.25 * ((seed * 7.7) % 1));
     arc.t0 = opt.t0 ?? now;
     if (opt.map) { arc.a = opt.map.from(start); arc.b = opt.map.spot; }
     this.aim(arc, opt.map, shieldR);
     const c = KINDS[e.kind].color, at = this.attr;
     at.iA.setXYZ(i, start.x, start.y, start.z); at.iB.setXYZ(i, B.x, B.y, B.z); at.iCol.setXYZ(i, c[0], c[1], c[2]);
-    at.iP.setXYZW(i, arc.t0, arc.dur, arc.stop, lift); at.iQ.setXY(i, seed, e.kind);
+    at.iP.setXYZW(i, arc.t0, arc.dur, arc.stop, lift); at.iQ.setXYZ(i, seed, e.kind, 0);
     this.slots[i] = arc; this.dirty.add(i);
     return arc;
+  }
+
+  // A redirect bounces off the server when it lands. If the visitor asked
+  // for the new address, it hops back a little way and fades. If not, it
+  // goes all the way home, lower than it came, and a ring shows it got back.
+  bounce(arc, home) {
+    const i = this.next; this.next = (i + 1) % this.N;
+    const hop = clamp(0.06 / Math.max(arc.ang, 1e-3), 0.15, 0.4);
+    const b = { e: arc.e, A: arc.B.clone(), B: arc.A.clone(), ang: arc.ang, lift: arc.lift * 0.5, i, kind: arc.kind, seed: arc.seed - 1, bounce: true, home };
+    b.stop = home ? 1 : hop;
+    b.dur = home ? arc.dur * 0.95 : Math.max(arc.dur * 0.95, 0.6 / hop);      // a hop takes a moment, however far it came
+    b.t0 = arc.lands; b.lands = b.t0 + b.dur * b.stop;
+    if (arc.a) { b.a = arc.b.clone(); b.b = arc.a.clone(); }
+    const c = KINDS[arc.kind].color, at = this.attr;
+    at.iA.setXYZ(i, b.A.x, b.A.y, b.A.z); at.iB.setXYZ(i, b.B.x, b.B.y, b.B.z); at.iCol.setXYZ(i, c[0], c[1], c[2]);
+    at.iP.setXYZW(i, b.t0, b.dur, b.stop, b.lift); at.iQ.setXYZ(i, b.seed, arc.kind, 1);
+    this.slots[i] = b; this.dirty.add(i);
+    return b;
   }
   clear() {
     this.slots.fill(null); this.attr.iP.array.fill(-1e6);
@@ -253,7 +275,7 @@ export class Arcs {
       this.dirty.clear(); this.emptied = false;
     }
   }
-  alive(now) { let n = 0; for (const s of this.slots) if (s && now >= s.t0 && now < s.t0 + s.dur * (s.stop + 0.6)) n++; return n; }
+  alive(now) { let n = 0; for (const s of this.slots) if (s && !s.bounce && now >= s.t0 && now < s.t0 + s.dur * (s.stop + 0.6)) n++; return n; }
 
   // The request nearest a tap, within reach of a fingertip. place() turns a
   // point into a spot on the screen, or returns false if something hides it.

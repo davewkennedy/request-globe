@@ -71,7 +71,12 @@ ordinary requests are split by the answer.
 - **Blue, Served.** An ordinary request that got what it asked for (2xx).
 - **Mint, Redirects.** An ordinary request answered with a 3xx: sent on to
   another address, such as the https one, or told that nothing had changed
-  since the browser's last copy (304).
+  since the browser's last copy (304). One that was sent on bounces off
+  the server. If the visitor asked for the new address, it only hops back
+  a little way. If they never did, it goes all the way home, and a ring
+  shows where. Browsers follow at once; many robots don't. "Followed" means
+  the next request from the same address and browser name came within ten
+  seconds: a good guess, not a certainty.
 - **White, Not found.** An ordinary request that missed, such as an old
   link. Real logs call this Errors.
 - **Amber, Probe.** Looking for passwords, logins or weak spots. Most

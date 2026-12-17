@@ -3,7 +3,7 @@
 //
 // Log lines are written by strangers. Nothing from one is ever used as HTML:
 // it only reaches the page as plain text (see hud.js).
-import { SERVER, OK, REDIRECT, GONE, PROBE, ATTACK, NEMESIS, buildDay, firstAfter, turnedAway } from './traffic.js';
+import { SERVER, OK, REDIRECT, GONE, PROBE, ATTACK, NEMESIS, buildDay, firstAfter, turnedAway, markFollows } from './traffic.js';
 import { nameSites } from './sites.js';
 import { num, some, the } from './ending.js';
 
@@ -331,6 +331,7 @@ export function toDay(ev, t0, span, label) {
   for (const e of ev) if (e.kind === GONE && tries.get(e.ip) >= 5) { e.kind = PROBE; e.q = swept(e.q); }
   for (const e of ev) e.t = (e.ms - t0) / 1000;
   ev.sort((x, y) => x.t - y.t);
+  markFollows(ev);
   return buildDay(ev, { t0, span, label, real: true, waves: findWaves(ev, 0, span), look: (from, to) => findWaves(ev, from, to, to - from < 86400 ? 8 : 25) });
 }
 

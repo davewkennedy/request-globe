@@ -12,7 +12,7 @@ import { Rig } from './camera.js';
 import { FlatMap, flatU } from './flat.js';
 import { Hud, SPEEDS } from './hud.js';
 import { Sound } from './audio.js';
-import { SERVER, KINDS, PROBE, makeDay, firstAfter, turnedAway } from './traffic.js';
+import { SERVER, KINDS, PROBE, makeDay, firstAfter, turnedAway, bounces } from './traffic.js';
 import { Reader, loadGeo, readLogs, entryOf, fromFiles, fromHandles, fromFolder, fromDrop, toDay, onlyFrom } from './logs.js';
 
 const Q = new URLSearchParams(location.search);
@@ -126,8 +126,12 @@ async function main() {
     const arc = arcs.launch(e, spot(e.city), shield.S, S.now, SHIELD_R, { ...opt, t0, map: S.flat ? flat : null });
     let i = due.length; while (i > 0 && due[i - 1].lands > arc.lands) i--;
     due.splice(i, 0, arc);
+    if (bounces(e)) arcs.bounce(arc, e.followed === false && heard(e));
     return arc;
   }
+  // Live, the next ten seconds may not be in yet. Until they are, a redirect
+  // counts as followed, as most are.
+  const heard = (e) => { const ev = whole.ev; return ev.length > 0 && ev[ev.length - 1].t >= e.t + 10; };
   const showing = (a, b) => { let n = 0; for (let i = a; i < b; i++) if (S.shown[day.ev[i].kind]) n++; return n; };
   function refill() {                      // after a jump, fill the sky as if it had been running
     arcs.clear(); shield.clear(); due.length = 0;

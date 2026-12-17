@@ -24,7 +24,7 @@ export const CITIES = C.split('|').map((s) => {
 export const OK = 0, REDIRECT = 1, GONE = 2, PROBE = 3, ATTACK = 4, NEMESIS = 5;
 export const KINDS = [
   { key: 'ok', label: 'Served', color: [0.10, 0.56, 1.0], css: '#3cb4ff', tip: 'Ordinary requests that got what they asked for (2xx)' },
-  { key: 'redirect', label: 'Redirects', color: [0.22, 0.80, 0.40], css: '#8cf5b4', tip: 'Ordinary requests answered with a 3xx: sent on to another address, or told nothing had changed' },
+  { key: 'redirect', label: 'Redirects', color: [0.22, 0.80, 0.40], css: '#8cf5b4', tip: 'Ordinary requests answered with a 3xx: sent on to another address, or told nothing had changed. One sent on bounces back: a short hop if the visitor followed, all the way home if not' },
   { key: 'gone', label: 'Not found', color: [0.66, 0.70, 0.78], css: '#e4e7ec', tip: 'Ordinary requests that missed: an old link, a missing picture' },
   { key: 'probe', label: 'Probe', color: [1.0, 0.42, 0.03], css: '#ffb02e', tip: 'Looking for passwords, logins or weak spots, whatever the server answered' },
   { key: 'attack', label: 'Attack', color: [1.0, 0.045, 0.13], css: '#ff3b50', tip: 'Trying to use a known hole, or looking for a back door' },
@@ -104,16 +104,23 @@ export function makeDay(seed = 20261221) {
   const short = ['192.0.2.', '198.51.100.', '203.0.113.'].flatMap((net) => Array.from({ length: 254 }, (_, i) => net + (i + 1)));
   const ip = (long = 0.1) => (r() < long || !short.length ? `2001:db8:${((r() * 65535) | 0).toString(16)}:${((r() * 4095) | 0).toString(16)}::${((r() * 255) | 0 || 1).toString(16)}` : short.splice((r() * short.length) | 0, 1)[0]);
   const ev = [];
+  // Someone who has left asks for nothing more. Their dice still roll, so
+  // the rest of the day comes out the same.
+  let gone = false;
   const add = (t, city, q, kind, status, who, ua, wave = null) => {
-    if (t >= 0 && t < DAY) { ev.push({ t, city, q, kind, status, ip: who, ua, wave, seed: r() }); return true; }
+    if (t >= 0 && t < DAY) { const seed = r(); if (!gone) ev.push({ t, city, q, kind, status, ip: who, ua, wave, seed }); return true; }
     return false;
   };
-  // A redirect, and a moment later the request it sent them on to. This adds
-  // no random draw, so the rest of the day comes out the same as before.
+  // A redirect, and a moment later the request it sent them on to. Some
+  // never ask for that one: a link checker, a preview, someone who gave up.
+  // False for those. This adds no random draw, so the rest of the day comes
+  // out the same as before.
   const sentOn = (t, city, q, who, ua) => {
-    if (!add(t, city, q, REDIRECT, 301, who, ua)) return;
+    if (!add(t, city, q, REDIRECT, 301, who, ua) || gone) return true;
     const e = ev[ev.length - 1];
+    if (e.seed < 0.15) return false;
     if (t + 0.4 < DAY) ev.push({ ...e, t: t + 0.4, kind: OK, status: 200, seed: (e.seed + 0.5) % 1 });
+    return true;
   };
   const hourHere = (t, lon) => ((t / 3600 + lon / 15) % 24 + 24) % 24;
   const awake = (h) => 0.08 + 0.92 * Math.pow(0.5 - 0.5 * Math.cos(((h - 4) / 24) * 6.2831853), 1.4);
@@ -126,9 +133,10 @@ export function makeDay(seed = 20261221) {
     for (let p = 0; p < pages; p++) {
       if (r() < 0.04) add(t, city, pick(OLD), GONE, 404, who, ua);
       else {
-        // some come by an old address (http://, or www.) and are sent on
+        // some come by an old address (http://, or www.) and are sent on,
+        // and a few of those go no further
         const page = weighted(PAGES, (x) => x.w);
-        if (r() < 0.12) sentOn(t, city, page, who, ua); else add(t, city, page, OK, 200, who, ua);
+        if (r() < 0.12) { if (!sentOn(t, city, page, who, ua)) gone = true; } else add(t, city, page, OK, 200, who, ua);
       }
       if (p === 0) {
         const k = 2 + ((r() * 4) | 0);
@@ -140,6 +148,7 @@ export function makeDay(seed = 20261221) {
       }
       t += 25 + r() * r() * 400;
     }
+    gone = false;
   }
   // search engines: slow, steady, polite
   for (const name of ['Ashburn', 'Dublin', 'San Jose', 'Helsinki']) {
@@ -178,6 +187,7 @@ export function makeDay(seed = 20261221) {
   for (const w of WAVES) add(w.at * 3600 + 40, pick(CITIES.filter((c) => c.hub)), { m: 'GET', p: '/robots.txt', why: 'The scanner asked for the one file that is meant for robots, and got it.' }, OK, 200, ip(), pick(TOOL_UA), w);
 
   ev.sort((a, b) => a.t - b.t);
+  markFollows(ev);
   return buildDay(ev, { t0: DAY0, span: DAY, real: false, label: 'A made-up day at one small web server',
     waves: WAVES.map((w) => ({ name: w.name, tag: w.tag, from: w.at * 3600 - 20, to: (w.at + w.len) * 3600, n: w.n, kind: w.kind, only: w.kind === NEMESIS ? NEMESIS : 0 })) });
 }
@@ -185,6 +195,21 @@ export function makeDay(seed = 20261221) {
 // Did it stop at the shield? A redirect (often just "use https") gives a
 // scanner nothing, so that counts as stopped too.
 export const turnedAway = (e) => e.status >= (e.kind >= PROBE ? 300 : 400);
+
+// A redirect that sent the visitor on bounces off the server (a 304 only
+// says nothing has changed, so it doesn't). Did they follow it? A browser
+// asks for the new address at once, and many robots never do. The next
+// request from the same address and the same browser name, within ten
+// seconds, counts as following it. ev is sorted by t.
+export const bounces = (e) => e.kind === REDIRECT && e.status !== 304;
+export function markFollows(ev) {
+  const waiting = new Map();
+  for (const e of ev) {
+    const who = e.ip + '\n' + e.ua, w = waiting.get(who);
+    if (w) { w.followed = e.t - w.t <= 10; waiting.delete(who); }
+    if (bounces(e)) { e.followed = false; waiting.set(who, e); }
+  }
+}
 
 // The shape everything else works from, for made-up and real logs alike.
 // ev is sorted by t, in seconds after t0.
