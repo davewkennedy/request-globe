@@ -7,6 +7,7 @@ import { makeShield, SHIELD_R } from './shield.js';
 import { Arcs, curve } from './arcs.js';
 import { Footprints } from './footprints.js';
 import { Film } from './post.js';
+import { Sharpness } from './sharpness.js';
 import { Rig } from './camera.js';
 import { FlatMap, flatU } from './flat.js';
 import { Hud, SPEEDS } from './hud.js';
@@ -106,6 +107,8 @@ async function main() {
     bright: light.length > 0, day: light.length > 0 ? 1 : 0,                  // daylight everywhere, and how far it has come up
     held: null, room: 0,
     prints: MANUAL || saved('prints')[0] !== 0,          // a mark for every place a request came from
+    list: MANUAL || saved('list')[0] !== 0,              // the requests going by on the right,
+    beside: MANUAL || saved('beside')[0] !== 0,          // which on the map get a strip of their own
     only: null, visit: null, over: false,  // the one visitor we're watching, the visit we jumped to last, and whether the log has run out
     flat: false, wantFlat: map.length === 3 || Q.has('flat'), ready: MANUAL, fade: 1,          // the flat map: showing, and asked for
     tour: !Q.has('still') && view.length !== 5, picked: null, riding: null, shown: KINDS.map(() => true), exposure: 1, real: 0,
@@ -156,7 +159,10 @@ async function main() {
     },
     light() { S.bright = !S.bright; save('light', S.bright ? [1] : []); state(); },
     prints() { S.prints = !S.prints; save('prints', [+S.prints]); prints.turn(S.prints); state(); },
+    list() { S.list = !S.list; save('list', [+S.list]); state(); },
+    beside() { S.beside = !S.beside; save('beside', [+S.beside]); state(); },
     sound() { sound.toggle(); hud.unhint(); state(); },
+    hum() { sound.toggleHum(); state(); },
     show(k, on) { S.shown[k] = on; prints.show(S.shown); if (!on) { const keep = S.picked; refill(); if (keep) act.close(); } },
     seek(t) {
       if (S.riding) endRide(true); act.close();
@@ -198,7 +204,7 @@ async function main() {
   };
   prints.turn(S.prints);
   const hud = new Hud(day, SERVER, act); prints.setDay(day);
-  const state = () => hud.state({ playing: S.playing && !S.over, speed: S.live ? 'live' : S.speed, tour: S.tour, sound: sound.on, fixed: S.fixed, light: !S.bright, flat: S.wantFlat, prints: S.prints });
+  const state = () => hud.state({ playing: S.playing && !S.over, speed: S.live ? 'live' : S.speed, tour: S.tour, sound: sound.on, hum: sound.humming, fixed: S.fixed, light: !S.bright, flat: S.wantFlat, prints: S.prints, list: S.list, beside: S.beside });
   const keepView = () => save('view', S.fixed ? ['lat', 'lon', 'range', 'tilt', 'heading'].map((k) => rig.want[k]) : []);
   const keepFlat = () => save('flat', S.wantFlat ? flat.get() : []);
   addEventListener('pagehide', () => { if (S.fixed) keepView(); if (S.wantFlat) keepFlat(); });
@@ -209,7 +215,7 @@ async function main() {
   const prepare = () => (preparing = preparing || renderer.compileAsync(scene, rig.cam).catch(() => {}).then(() => { S.ready = true; }));
   function showFlat(on) {
     S.flat = on; flatU.uFlat.value = on ? 1 : 0; rig.flat = on ? flat : null; flat.held = rig.held;
-    globeOnly.visible = !on; sheet.visible = on; if (!on) flat.hide(); else flat.update(0);
+    makeRoom(); globeOnly.visible = !on; sheet.visible = on; if (!on) flat.hide(); else flat.update(0);
     film.final.uniforms.corners.value = on ? 0.15 : 0.42; S.snap = true; S.aimed = flat.R;
     act.close(); refill();
   }
@@ -218,11 +224,12 @@ async function main() {
   let asked = 0;
   async function read(gather, folder) {
     const mine = ++asked, tell = (m) => { if (mine === asked) hud.say(m); };
-    tell('Reading…');
+    tell('Reading…'); S.busy = true;
     try {
       const d = await readLogs(await gather(tell), tell, folder); if (mine !== asked) return;
       stopLive(); setDay(d, 'files', 0); tell(d.note);
     } catch (e) { if (!e.plain) console.error(e); tell(e.plain ? e.message : "Couldn't read that: " + e.message); }
+    finally { if (mine === asked) S.busy = false; }
   }
   function setDay(d, src, t) {
     if (S.riding) endRide(true);
@@ -284,7 +291,7 @@ async function main() {
   rig.onTap = (x, y, how) => {
     if (document.body.classList.contains('clean')) { hud.clean(false); return; }
     if (S.riding) return;
-    const a = arcs.pick(x, y, S.now, how === 'mouse' ? 22 : 38, S.flat ? (p) => flat.toScreen(p, p) : onGlobe);
+    const a = S.flat && x > flat.w ? null : arcs.pick(x, y, S.now, how === 'mouse' ? 22 : 38, S.flat ? (p) => flat.toScreen(p, p) : onGlobe);
     if (!a) { act.close(); return; }
     S.picked = a; arcs.u.uPick.value = a.i; hud.card(a.e);
   };
@@ -355,17 +362,27 @@ async function main() {
   };
 
   // ---- frame ------------------------------------------------------------------
-  let W = 0, H = 0, scale = 1;
+  let W = 0, H = 0, side = 0;
+  const sharp = new Sharpness();
   const maxDpr = () => Math.min(devicePixelRatio || 1, quality.high ? 2 : 2);
   let dpr = Math.min(maxDpr(), quality.high ? 1.5 : 1.6);
   function size() {
     W = innerWidth; H = innerHeight;
-    const r = MANUAL ? +(Q.get('dpr') || 1) : dpr * scale;
+    const r = MANUAL ? +(Q.get('dpr') || 1) : dpr * sharp.scale;
     renderer.setPixelRatio(r); renderer.setSize(W, H, false);
     film.setSize(Math.max(2, Math.floor(W * r)), Math.max(2, Math.floor(H * r)));
-    rig.setSize(W, H); flat.setSize(W, H);
+    rig.setSize(W, H);
     rig.lift = W < 641 ? 0.10 : 0.035;
-    hud.resize();
+    hud.resize(); makeRoom();
+  }
+  // A list beside the map takes a strip on the right, and the map gets the
+  // rest. It slides when that changes, and goes at once without a dt.
+  function makeRoom(dt) {
+    const to = S.flat && S.list && S.beside && !document.body.classList.contains('clean') ? hud.strip : 0; hud.side(to);
+    if (dt && side === to) return;
+    side = !dt || MANUAL || Math.abs(to - side) < 0.5 ? to : mix(side, to, 1 - Math.exp(-dt * 9));
+    flat.setSize(W - side, H, W); const edge = 1 - side / W;
+    if (side) film.final.uniforms.side.value.set(edge - 26 / W, edge); else film.final.uniforms.side.value.set(2, 3);
   }
 
   function frame(dt) {
@@ -404,7 +421,7 @@ async function main() {
     if (S.flat !== S.wantFlat) { S.fade = MANUAL ? 0 : Math.max(0, S.fade - dt / 0.2); if (!S.fade && S.ready) showFlat(S.wantFlat); } else S.fade = MANUAL ? 1 : Math.min(1, S.fade + dt / 0.5);
     film.final.uniforms.fade.value = ease(S.fade);
     if (S.flat) {
-      flat.update(dt);
+      makeRoom(dt); flat.update(dt);
       if (Math.abs(flat.R / S.aimed - 1) > 0.03) { S.aimed = flat.R; arcs.reaim(flat, S.now); due.sort((a, b) => a.lands - b.lands); }
     }
     tour.run(dt);
@@ -453,7 +470,7 @@ async function main() {
 
     // labels that follow points on the globe
     const label = (id, P, text) => {
-      if (S.flat) { flat.toScreen(P, v2); hud.pin(id, v2.x, v2.y, v2.x > 0 && v2.x < W && v2.y > 0 && v2.y < H, text); return; }
+      if (S.flat) { flat.toScreen(P, v2); hud.pin(id, v2.x, v2.y, v2.x > 0 && v2.x < flat.w - (side && 90) && v2.y > 0 && v2.y < H, text); return; }
       const c = rig.cam.position, hid = v.copy(P).sub(c), L = hid.length(); hid.divideScalar(L);
       const b = -c.dot(hid), near2 = c.lengthSq() - b * b, blocked = b > 0 && near2 < 0.9995 && b - Math.sqrt(1 - near2) < L - 0.004;
       v2.copy(P).project(rig.cam);
@@ -465,21 +482,14 @@ async function main() {
     hud.tick(S.t, S.idx, S.real * 1000);
   }
 
-  // keep it smooth: trade sharpness for speed when the card can't keep up
-  let last = 0, sum = 0, cnt = 0, settle = 0;
+  let last = 0;
   function loop(ts) {
     requestAnimationFrame(loop);
     const ms = ts - last; last = ts;
     if (ms > 400) { frame(1 / 60); return; }
     frame(Math.min(ms, 60) / 1000);
-    sum += ms; cnt++;
-    if (cnt >= 45) {
-      const avg = sum / cnt; sum = cnt = 0; S.ms = avg;
-      if (settle-- <= 0) {
-        if (avg > 21 && scale > 0.5) { scale = Math.max(0.5, scale * 0.86); settle = 2; size(); }
-        else if (avg < 11.5 && scale < 1) { scale = Math.min(1, scale * 1.08); settle = 4; size(); }
-      }
-    }
+    if (S.busy) sharp.rest(); else if (sharp.frame(ms)) size();
+    S.ms = sharp.ms;
   }
 
   addEventListener('resize', size);
@@ -491,7 +501,7 @@ async function main() {
   Object.assign(rig.now, { lat: -open.sunLat - 4, lon: open.sunLon + 180 - 11, range: 2.5, tilt: 0, heading: -12 }); Object.assign(rig.want, rig.now);
   if (S.fixed) { const [lat, lon, range, tilt, heading] = view; Object.assign(rig.now, { lat, lon, range, tilt, heading }); Object.assign(rig.want, rig.now); rig.userTilt = true; }
   if (Q.has('cam')) { const [lat, lon, range, tilt, heading] = Q.get('cam').split(',').map(Number); Object.assign(rig.now, { lat, lon, range, tilt: tilt || 0, heading: heading || 0 }); Object.assign(rig.want, rig.now); rig.userTilt = true; }
-  window.globe = { S, rig, flat, sheet, globeOnly, due, curve, arcs, prints, shield, film, act, ride, frame, size, hud, renderer, tour, sound, eu, get day() { return day; }, get whole() { return whole; }, get scale() { return scale; } };
+  window.globe = { S, rig, flat, sheet, globeOnly, due, curve, arcs, prints, shield, film, act, ride, frame, size, hud, renderer, tour, sound, eu, get day() { return day; }, get whole() { return whole; }, get scale() { return sharp.scale; } };
   if (WEB || location.protocol === 'file:' || window.GLOBE_PACK) hud.can({ live: false, files: false });   // WEB: set by tools/build.mjs
   else fetch('api/about').then((r) => r.json()).then((a) => { hud.can({ live: a.live, files: a.geo }); if (Q.has('live') && a.live) goLive(); }).catch(() => hud.can({ live: false, files: false }));
   frame(1 / 60);

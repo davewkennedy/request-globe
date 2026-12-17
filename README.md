@@ -100,7 +100,8 @@ something. It doesn't mean anyone got in.
 - **Space** pauses, the **arrow keys** step back or forward, and **Esc**
   closes what's open, then brings everyone back.
 - **T** lets the camera fly itself, **U** switches between UTC and local
-  time, and **H** hides everything but the Earth.
+  time, **L** turns the request list off or on, and **H** hides everything
+  but the Earth.
 - **Sound** is on. Browsers hold it back until your first click, tap or key
   press. The Sound button turns it off, and it stays off next time.
 
@@ -109,7 +110,7 @@ countries, the busiest day, and how many probes and attacks got a page
 back. It stays up with the controls hidden, so a video can end on it. Space
 plays the log again.
 
-The cog at the bottom right has four settings. They're all remembered.
+The cog at the bottom right has seven settings. They're all remembered.
 
 - **Flat Earth** swaps the globe for a map of the whole world, without
   clouds. Drag to move it, and zoom with the wheel or a pinch. The map goes
@@ -123,6 +124,12 @@ The cog at the bottom right has four settings. They're all remembered.
   Earth by hand. The sun and moon aren't drawn, because they'd whip past.
 - **Day and night** can be turned off for daylight everywhere, on the globe
   and on the map.
+- **Request list** can be turned off. Narrow screens never show it.
+- **List beside the map** is for Flat Earth. The map makes room for the
+  list, so the whole world stays in view. Turn it off to have a bigger map
+  with the list over it. Windows under 1,000 pixels wide always do that.
+- **Hum** is the low sound of space. Turn it off to hear only the bells for
+  pages that got served and the knocks on the shield.
 
 ![The same attacks on the flat map, with night over the Americas](docs/flat.jpg)
 

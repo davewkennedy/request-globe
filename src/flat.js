@@ -68,9 +68,11 @@ export class FlatMap {
   }
   hide() { for (const { t } of this.twins) t.visible = false; }
 
-  setSize(w, h) {
+  // w is the part of the window the map gets, from the left. A list beside the
+  // map takes the rest of W, the whole window.
+  setSize(w, h, W = w) {
     const zoom = this.want ? this.full / this.want.u : 1;
-    this.w = w; this.h = h; this.full = Math.max(TAU / w, 3 / h);          // the whole way around, or as much as a wide window needs
+    this.w = w; this.h = h; this.W = W; this.full = Math.max(TAU / w, 3 / h);          // the whole way around, or as much as a wide window needs
     // On a tall screen the whole world is only a thin strip, so start closer:
     // enough to fill the space between the controls, with Europe and Japan still in
     const over = 100, under = w <= 640 ? clamp(h * 0.375, 255, 315) : 240, H = (TOP - BOTTOM) / this.full;
@@ -104,7 +106,7 @@ export class FlatMap {
   }
   // what's under the pointer stays under it
   zoom(f, px, py) {
-    const w = this.want, ax = px - this.w / 2, ay = this.h / 2 - py, X = w.x + ax * w.u, Y = w.y + ay * w.u;
+    const w = this.want, ax = Math.min(px, this.w) - this.w / 2, ay = this.h / 2 - py, X = w.x + ax * w.u, Y = w.y + ay * w.u;
     w.u = clamp(w.u * f, this.full / CLOSEST, this.full); w.x = X - ax * w.u; w.y = Y - ay * w.u;
     this.keep(w); this.vel.x = this.vel.y = 0; this.fresh = false;
   }
@@ -115,18 +117,19 @@ export class FlatMap {
     else { w.x += v.x * dt; w.y += v.y * dt; this.keep(w); const k = Math.exp(-dt * 4.5); v.x *= k; v.y *= k; }
     const a = this.held ? 1 : 1 - Math.exp(-dt * 14); for (const j of ['x', 'y', 'u']) n[j] = mix(n[j], w[j], a);
     const lap = n.x - around(n.x); n.x -= lap; w.x -= lap;
-    const hw = this.w * n.u / 2, hh = this.h * n.u / 2, z = this.full / n.u;
-    flatU.uView.value.set(n.x, n.y, hw, hh);
+    // the middle of the window, which is off to the right of the map's when there's a list beside it
+    const hw = this.W * n.u / 2, hh = this.h * n.u / 2, z = this.full / n.u, half = this.w * n.u / 2, x = n.x - half + hw;
+    flatU.uView.value.set(x, n.y, hw, hh);
     // line widths are worked out from distance, so stand in for one
     const D = mix(3.0, 0.9, smooth(0, 1, Math.log(z) / Math.log(CLOSEST)));
-    this.cam.projectionMatrix.set(D / hw, 0, 0, -D * n.x / hw, 0, D / hh, 0, -D * n.y / hh, 0, 0, 0, 0, 0, 0, 0, D);
+    this.cam.projectionMatrix.set(D / hw, 0, 0, -D * x / hw, 0, D / hh, 0, -D * n.y / hh, 0, 0, 0, 0, 0, 0, 0, D);
     this.cam.projectionMatrixInverse.identity();                           // it has none, and nothing here needs it
     // the shield grows as you zoom in, but not as fast as the map does
     this.R = clamp(this.w / 66, 16, 32) * Math.pow(z, 0.7) * n.u;
     flatU.uSpot.value.set(this.spot.x, this.spot.y, this.R, SQUASH);
     flatU.uEye.value.set(this.eye.x, this.eye.y, this.eye.z, mix(0.6, 1, smooth(1, 5, z)));
     flatU.uRing.value = Math.max(1, 9 * n.u / 0.022);
-    for (const { t, side } of this.twins) t.visible = side > 0 ? n.x + hw > Math.PI + 0.02 : n.x - hw < -Math.PI - 0.02;
+    for (const { t, side } of this.twins) t.visible = side > 0 ? n.x + half > Math.PI + 0.02 : n.x - half < -Math.PI - 0.02;
   }
 
   // a place on Earth to the map

@@ -51,7 +51,7 @@ export class Film {
       { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.SrcAlphaFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
     this.final = mat(/* glsl */`
       varying vec2 vUv;
-      uniform sampler2D t, bloom; uniform float exposure, strength, time, fade, aspect, corners; uniform vec2 px;${BROKEN}
+      uniform sampler2D t, bloom; uniform float exposure, strength, time, fade, aspect, corners; uniform vec2 px, side;${BROKEN}
       // ACES filmic curve (Stephen Hill's fit)
       vec3 aces(vec3 v) {
         v = mat3(0.59719, 0.07600, 0.02840, 0.35458, 0.90834, 0.13383, 0.04823, 0.01566, 0.83777) * v;
@@ -70,12 +70,13 @@ export class Film {
         col = aces(col * 1.2);
         col = max(mix(vec3(dot(col, vec3(0.2126, 0.7152, 0.0722))), col, 1.10), 0.0);
         col = mix(12.92 * col, 1.055 * pow(max(col, 0.0), vec3(1.0 / 2.4)) - 0.055, step(0.0031308, col));
+        col *= 1.0 - smoothstep(side.x, side.y, vUv.x);  // black from here on, for a list beside the picture
         float n = hash(gl_FragCoord.xy + fract(time) * 517.0) + hash(gl_FragCoord.yx + fract(time * 1.7) * 311.0) - 1.0;
         col += n * (0.010 + 0.012 * (1.0 - col));        // grain, which also hides banding in the dark
         gl_FragColor = vec4(col * fade, 1.0);
       }`, {
       t: { value: null }, bloom: { value: null }, exposure: { value: 1 }, strength: { value: 0.10 }, time: { value: 0 },
-      fade: { value: 1 }, aspect: { value: 1 }, corners: { value: 0.42 }, px: { value: new THREE.Vector2() } });
+      fade: { value: 1 }, aspect: { value: 1 }, corners: { value: 0.42 }, px: { value: new THREE.Vector2() }, side: { value: new THREE.Vector2(2, 3) } });
   }
   setSize(w, h) {
     this.w = w; this.h = h;

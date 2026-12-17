@@ -66,7 +66,7 @@ export class Hud {
     $('s-flat').onclick = () => act.flat();
     $('s-fixed').onclick = () => act.fixed();
     $('s-light').onclick = () => act.light();
-    $('s-prints').onclick = () => act.prints();
+    $('s-prints').onclick = () => act.prints(); $('s-list').onclick = () => act.list(); $('s-beside').onclick = () => act.beside(); $('s-hum').onclick = () => act.hum();
     $('m-file').onclick = () => { menu(); act.open(); };
     $('m-folder').onclick = () => { menu(); act.folder(); };
     for (const id of ['file', 'folder']) $(id).onchange = (e) => { menu(); if (e.target.files.length) act.files([...e.target.files], id === 'folder'); e.target.value = ''; };
@@ -90,12 +90,16 @@ export class Hud {
   }
   keys(act, menu) {
     const step = () => (this.line.want.b - this.line.want.a) / 144;       // of what the timeline shows
+    // A click leaves its button in focus, and then Space would press it again
+    // instead of pausing. Someone using the keyboard still needs the focus.
+    addEventListener('click', (e) => { if (e.detail && document.activeElement) document.activeElement.blur(); });
     addEventListener('keydown', (e) => {
       if (e.ctrlKey || e.metaKey || e.altKey) return;
       if (e.target.closest && e.target.closest('button') && (e.key === ' ' || e.key === 'Enter')) return;
       if (e.key === ' ') { e.preventDefault(); act.toggle(); }
       else if (e.key === 'h' || e.key === 'H') this.clean(!document.body.classList.contains('clean'));
       else if (e.key === 't' || e.key === 'T') act.tour();
+      else if (e.key === 'l' || e.key === 'L') act.list();
       else if (e.key === 'u' || e.key === 'U') this.setZone(this.zone === 'utc' ? 'local' : 'utc');
       else if (e.key === 'Escape') { if (menu.open()) menu(); else if (this.shown || document.body.classList.contains('clean')) { act.close(); this.clean(false); } else if (this.over) this.ending(false); else act.everyone(); }
       else if (e.key === 'ArrowRight') act.nudge(step());
@@ -134,18 +138,26 @@ export class Hud {
     this.line.setDay(day, same);
     if (!same) this.line.mark(null);
   }
-  resize() { this.rows = Math.max(6, Math.ceil($('feed').clientHeight / 19)); this.line.size(); }
+  resize() {
+    this.rows = Math.max(6, Math.ceil($('feed').clientHeight / 19)); this.line.size();
+    // what the list would take beside the map. A small window can't spare that.
+    this.strip = innerWidth >= 1000 && innerHeight > 520 ? Math.round(innerWidth - $('feed').getBoundingClientRect().left + 20) : 0; $('s-beside').hidden = !this.strip;
+  }
+  // the map has made this much room on the right
+  side(px) { if (px === this.sided) return; this.sided = px; document.body.classList.toggle('beside', px > 0); document.body.style.setProperty('--side', `${px}px`); }
 
   seen(w) { return this.line.on[w.kind]; }
   set(id, v) { if (this.last[id] !== v) { this.last[id] = v; $(id).textContent = v; } }
-  state({ playing, speed, tour, sound, fixed, light, flat, prints }) {
+  state({ playing, speed, tour, sound, hum, fixed, light, flat, prints, list, beside }) {
     $('play').innerHTML = playing ? ICON.pause : ICON.play; $('play').setAttribute('aria-label', playing ? 'Pause' : 'Play');
     $('speed').textContent = speedName(speed); $('speed').classList.toggle('live', speed === 'live');
     for (const b of $('speeds').children) { b.setAttribute('aria-checked', b.dataset.s === String(speed)); b.hidden = b.dataset.s === 'live' && this.src !== 'live'; }
     $('s-fixed').setAttribute('aria-checked', fixed); $('s-light').setAttribute('aria-checked', light); $('s-flat').setAttribute('aria-checked', flat); $('s-prints').setAttribute('aria-checked', prints);
+    $('s-list').setAttribute('aria-checked', list); document.body.classList.toggle('nolist', !list);
+    $('s-beside').setAttribute('aria-checked', beside); $('s-beside').disabled = !flat || !list;
     $('s-fixed').disabled = $('tour').disabled = this.flat = flat;      // the map holds still as it is
     this.live = speed === 'live'; this.playing = playing; this.subAt = 0;
-    $('tour').setAttribute('aria-pressed', tour); $('sound').setAttribute('aria-pressed', sound);
+    $('tour').setAttribute('aria-pressed', tour); $('sound').setAttribute('aria-pressed', sound); $('s-hum').setAttribute('aria-checked', hum);
     if (this.line.w && Math.abs(this.line.w - $('bars').getBoundingClientRect().width) > 0.3) this.resize();     // a longer speed name nudges the line
   }
 

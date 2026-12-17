@@ -1,15 +1,16 @@
 // All the sound is made on the spot: a low hum for space, a soft bell when
-// a page is served, and a dull knock when something hits the shield.
+// a page is served, and a dull knock when something hits the shield. The hum
+// has a switch of its own.
 //
 // It's on from the start, but browsers keep a page silent until you click,
 // tap or press a key. So it waits for that, then fades in. If you turn it
 // off, it stays off the next time too.
-const KEY = 'globe-sound', GESTURES = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
+const KEY = 'globe-sound', HUM = 'globe-hum', LOUD = 0.16, GESTURES = ['pointerdown', 'pointerup', 'touchend', 'click', 'keydown'];
 
 export class Sound {
   constructor() {
-    this.next = 0; this.on = true;
-    try { this.on = localStorage.getItem(KEY) !== 'off'; } catch { /* no storage: on */ }
+    this.next = 0; this.on = this.humming = true;
+    try { this.on = localStorage.getItem(KEY) !== 'off'; this.humming = localStorage.getItem(HUM) !== 'off'; } catch { /* no storage: on */ }
     try { this.ctx = new (window.AudioContext || window.webkitAudioContext)(); } catch { this.on = false; }
   }
   get running() { return !!this.out && this.ctx.state === 'running'; }
@@ -49,7 +50,7 @@ export class Sound {
     this.verb = c.createConvolver(); this.verb.buffer = ir;
     const wet = c.createGain(); wet.gain.value = 0.55; this.verb.connect(wet).connect(this.out);
     const lp = c.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 210; lp.Q.value = 0.6;
-    const hum = this.hum = c.createGain(); hum.gain.value = 0.16; lp.connect(hum).connect(this.out); hum.connect(this.verb);
+    const hum = this.hum = c.createGain(); hum.gain.value = this.humming ? LOUD : 0; lp.connect(hum).connect(this.out); hum.connect(this.verb);
     for (const [f, g] of [[55, 0.5], [55.35, 0.5], [82.5, 0.28], [110.3, 0.2], [164.6, 0.10]]) {
       const o = c.createOscillator(), a = c.createGain(), l = c.createOscillator(), lg = c.createGain();
       o.type = f < 100 ? 'sawtooth' : 'triangle'; o.frequency.value = f; a.gain.value = g;
@@ -66,6 +67,11 @@ export class Sound {
     if (!this.on || this.running) this.on = !this.on;
     try { localStorage.setItem(KEY, this.on ? 'on' : 'off'); } catch { /* fine */ }
     if (this.on) this.wake(); else this.level();
+  }
+  toggleHum() {
+    this.humming = !this.humming;
+    try { localStorage.setItem(HUM, this.humming ? 'on' : 'off'); } catch { /* fine */ }
+    if (this.hum) this.hum.gain.setTargetAtTime(this.humming ? LOUD : 0, this.ctx.currentTime, 0.25);
   }
   hit(kind, pan, strength = 1) {
     if (!this.on || !this.running) return;
