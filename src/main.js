@@ -10,7 +10,7 @@ import { Film } from './post.js';
 import { Sharpness } from './sharpness.js';
 import { Rig } from './camera.js';
 import { FlatMap, flatU } from './flat.js';
-import { Hud, SPEEDS } from './hud.js';
+import { Hud, SPEEDS, DAY_S } from './hud.js';
 import { Sound } from './audio.js';
 import { SERVER, KINDS, PROBE, makeDay, firstAfter, turnedAway, bounces } from './traffic.js';
 import { Reader, loadGeo, readLogs, entryOf, fromFiles, fromHandles, fromFolder, fromDrop, toDay, onlyFrom } from './logs.js';
@@ -240,7 +240,8 @@ async function main() {
     if (S.riding) endRide(true);
     act.close(); S.only = null; S.visit = null; S.over = false; hud.ending(false);
     whole = day = d; S.src = src; S.live = false; S.playing = true;
-    S.speed = SPEEDS.find((x) => d.span / x < 1000) || SPEEDS[SPEEDS.length - 1]; S.t = t;       // the whole of it in a quarter of an hour
+    const auto = SPEEDS.filter((x) => x < DAY_S);                                               // a day a second only when asked for
+    S.speed = auto.find((x) => d.span / x < 1000) || auto[auto.length - 1]; S.t = t;             // the whole of it in a quarter of an hour
     hud.setDay(d, src); hud.who(d); prints.setDay(d); refill(); state();
     if (S.tour) { tour.i = -1; tour.next = 0; } else if (!S.fixed) rig.flyTo({ lat: 20, lon: -104, range: 3.0, tilt: 0 }, 4);     // start where the server is
   }
@@ -439,6 +440,8 @@ async function main() {
     // sky for this moment, apart from what is being held
     const s = sky(day.t0 + S.t * 1000), calm = S.fixed && !S.bright;
     let drift = (0.6 + (day.t0 / 864e5 - 20808 + S.t / 86400) * 0.14) % (2 * Math.PI);          // of the clouds
+    // at a day a second, night would sweep round the Earth once a second: hold the whole sky
+    if (S.speed >= DAY_S && !S.live) { S.dayHeld = S.dayHeld || { ...s, drift }; Object.assign(s, S.dayHeld); drift = S.dayHeld.drift; } else S.dayHeld = null;
     if (S.fixed || S.flat) { S.held = S.held || { gmst: s.gmst, drift }; s.gmst = S.held.gmst; drift = S.held.drift; } else S.held = null;
     dir(s.sunLat, s.sunLon, sun); dir(s.moonLat, s.moonLon, moon);
     S.day = clamp(S.day + (S.bright ? dt : -dt) / 1.3, 0, 1);

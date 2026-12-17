@@ -12,8 +12,9 @@ const $ = (id) => document.getElementById(id);
 const make = (tag, text, cls) => { const e = document.createElement(tag); if (text !== undefined) e.textContent = text; if (cls) e.className = cls; return e; };
 const ICON = { pause: '<svg viewBox="0 0 16 16"><path d="M3 2h3.6v12H3zM9.4 2H13v12H9.4z"/></svg>', play: '<svg viewBox="0 0 16 16"><path d="M4 1.6 14 8 4 14.4z"/></svg>' };
 const r1 = (x) => (x >= 10 ? Math.round(x) : Math.round(x * 10) / 10);
-const speedName = (s) => (s === 'live' ? 'Live' : s === 1 ? 'Real time' : s < 60 ? `${r1(s)} sec/s` : s < 3600 ? `${r1(s / 60)} min/s` : s === 3600 ? '1 hr/s' : `${r1(s / 3600)} hrs/s`);
-export const SPEEDS = [1, 10, 120, 300, 900, 3600, 3 * 3600, 5 * 3600];        // seconds of log per second
+const speedName = (s) => (s === 'live' ? 'Live' : s === 1 ? 'Real time' : s < 60 ? `${r1(s)} sec/s` : s < 3600 ? `${r1(s / 60)} min/s` : s === 3600 ? '1 hr/s' : s < DAY_S ? `${r1(s / 3600)} hrs/s` : s === DAY_S ? '1 day/s' : `${r1(s / DAY_S)} days/s`);
+export const DAY_S = 86400;
+export const SPEEDS = [1, 10, 120, 300, 900, 3600, 3 * 3600, 5 * 3600, DAY_S];        // seconds of log per second
 const ago = (s) => (s < 90 ? `${Math.max(1, Math.round(s))} sec` : s < 5400 ? `${Math.round(s / 60)} min` : `${Math.round(s / 3600)} hours`);
 const zoned = (timeZone) => ({
   time: new Intl.DateTimeFormat('en-US', timeZone ? { hour: '2-digit', minute: '2-digit', hourCycle: 'h23', timeZone } : { hour: 'numeric', minute: '2-digit' }),
