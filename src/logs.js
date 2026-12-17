@@ -4,6 +4,7 @@
 // Log lines are written by strangers. Nothing from one is ever used as HTML:
 // it only reaches the page as plain text (see hud.js).
 import { SERVER, OK, GONE, PROBE, ATTACK, NEMESIS, buildDay, firstAfter, turnedAway } from './traffic.js';
+import { nameSites } from './sites.js';
 import { num, some, the } from './ending.js';
 
 // ---- where an address is -------------------------------------------------
@@ -153,31 +154,32 @@ export class Reader {
     const { kind, q } = classify(m, p, status, ua), city = locate(ip);
     if (!city) this.lost++;
     this.n++;
-    return { ms, city, q, kind, status, ip: one(ip), ua: one(ua === '-' ? 'No name given' : ua.length > 220 ? ua.slice(0, 220) + '…' : ua), wave: null, seed: Math.random(), t: 0 };
+    return { ms, city, q, kind, status, ip: one(ip), ua: one(ua === '-' ? 'No name given' : ua.length > 220 ? ua.slice(0, 220) + '…' : ua), wave: null, seed: Math.random(), t: 0, from: null, n: 0 };
   }
 }
 
 // ---- finding the logs -----------------------------------------------------------
-// A source is { name, get }. get() opens the file afresh, because a log that is
-// still being written can't be read from a copy of itself opened earlier.
+// A source is { name, dirs, get }: the folders it's in, from the top down. get()
+// opens the file afresh, because a log that is still being written can't be
+// read from a copy of itself opened earlier.
 const OTHER = /\.(html?|css|m?js|ts|json|xml|ya?ml|md|csv|tsv|pdf|docx?|xlsx?|pptx?|png|jpe?g|gif|webp|svg|ico|bmp|tiff?|mp[34]|mov|avi|mkv|wav|woff2?|ttf|otf|zip|7z|rar|tar|tgz|bz2|xz|cab|iso|exe|dll|msi|sys|pdb|lnk|bat|cmd|ps1|sh|py|cs|cpp|h|java|php\d?|aspx?|ashx|config|ini|sql|[ml]df|bak|db|sqlite\d?|etl|evtx?|blg|dmp|dat|bin)$/i;
 const pause = (ms) => new Promise((r) => setTimeout(r, ms));
 
-const opened = (h) => ({ name: h.name, get: () => h.getFile() });
-export const fromHandles = (list) => list.map(opened);
-export const fromFiles = (list, folder) => [...list].filter((f) => !folder || !OTHER.test(f.name)).map((f) => ({ name: f.name, get: () => f }));
+const opened = (h, dirs) => ({ name: h.name, dirs, get: () => h.getFile() });
+export const fromHandles = (list) => list.map((h) => opened(h, []));
+export const fromFiles = (list, folder) => [...list].filter((f) => !folder || !OTHER.test(f.name)).map((f) => ({ name: f.name, dirs: (f.webkitRelativePath || '').split('/').slice(0, -1), get: () => f }));
 
 // everything in a folder, however deep
 export async function fromFolder(dir, tell) {
   const out = []; let at = 0;
-  const walk = async (d) => {
+  const walk = async (d, dirs) => {
     for await (const h of d.values()) {
       if (performance.now() - at > 100) { at = performance.now(); tell(`Reading the folder: ${some(out.length, 'file', 'files')} so far`); }
-      if (h.kind === 'directory') { try { await walk(h); } catch { /* not allowed in there */ } }
-      else if (!OTHER.test(h.name)) out.push(opened(h));
+      if (h.kind === 'directory') { try { await walk(h, [...dirs, h.name]); } catch { /* not allowed in there */ } }
+      else if (!OTHER.test(h.name)) out.push(opened(h, dirs));
     }
   };
-  await walk(dir);
+  await walk(dir, [dir.name]);
   return out;
 }
 
@@ -185,7 +187,7 @@ export async function fromFolder(dir, tell) {
 export async function fromDrop(entries, tell) {
   const out = []; let at = 0;
   const walk = async (e, top) => {
-    if (e.isFile) { if (top || !OTHER.test(e.name)) out.push({ name: e.name, get: () => new Promise((y, n) => e.file(y, n)) }); return; }
+    if (e.isFile) { if (top || !OTHER.test(e.name)) out.push({ name: e.name, dirs: e.fullPath.split('/').slice(1, -1), get: () => new Promise((y, n) => e.file(y, n)) }); return; }
     const r = e.createReader();                    // hands them over a hundred at a time
     for (;;) {
       const list = await new Promise((y) => r.readEntries(y, () => y([]))); if (!list.length) return;
@@ -222,7 +224,38 @@ async function* chunks(f, gz) {
   if (!gz && f.size < 8e6) { yield await f.text(); return; }
   let s = f.stream(); if (gz) s = s.pipeThrough(new DecompressionStream('gzip'));
   const r = s.pipeThrough(new TextDecoderStream()).getReader();
-  for (;;) { const { value, done } = await r.read(); if (done) return; yield value; }
+  try { for (;;) { const { value, done } = await r.read(); if (done) return; yield value; } } finally { r.cancel().catch(() => {}); }
+}
+
+// A request's own line, and the names of its fields if the log gives them.
+// Only its file and its place in it are kept, so this reads the file again:
+// on the page itself for a file you opened, or through the globe's own
+// server for a log it follows live.
+export async function entryOf(e) {
+  const from = e.from, names = (l) => (l ? l.slice(8).trim().split(/\s+/) : null); if (!from) return null;
+  let n = 0, rest = '', fields = '', line = null, cut = false;
+  if (from.live) {
+    fields = from.fields || '';
+    const r = await fetch(`api/line?dir=${from.dir}&file=${encodeURIComponent(from.name)}&at=${e.at}`, { cache: 'no-store' }).catch(() => null);
+    const o = r && await r.json().catch(() => null);
+    if (!o) throw plain("Couldn't reach the globe's own server to read that file.");
+    if (r.status === 404) throw plain('That file has been moved or deleted since it was read.');
+    if (r.status === 409) throw plain('That file has changed since it was read, so the entry is no longer there.');
+    if (!r.ok) throw plain("Couldn't read that file again.");
+    ({ line, cut } = o);
+  } else {
+    const look = (x) => { if (x.charCodeAt(0) === 35) { if (x.startsWith('#Fields:')) fields = x; } else if (n === e.n) line = x.replace(/\r$/, ''); };
+    for await (const c of chunks(await from.get(), from.gz)) {
+      const s = rest + c; let a = 0;
+      for (let b; line === null && (b = s.indexOf('\n', a)) >= 0; a = b + 1) if (++n === e.n || s.charCodeAt(a) === 35) look(s.slice(a, b));
+      if (line !== null) break; rest = s.slice(a);
+    }
+    if (line === null && rest && ++n === e.n) look(rest);
+  }
+  // a file can be emptied or replaced while the globe is open
+  const rd = new Reader(); if (fields) rd.line(fields); const g = line && !cut && rd.line(line);
+  if (!cut && (!g || g.ms !== e.ms || g.ip !== e.ip || g.status !== e.status)) throw plain(`That file has changed since it was ${from.live ? 'read' : 'opened'}, so the entry is no longer there.`);
+  return { line, names: cut ? null : names(fields), cut };
 }
 
 const MOST = 3e6;                                  // requests it can hold and still run smoothly
@@ -247,25 +280,26 @@ export async function readLogs(sources, tell, folder) {
   for (const l of logs) { if (!l.key) continue; const was = firsts.get(l.key); if (was) copies++; if (!was || l.size > was.size) firsts.set(l.key, l); }
   logs = [...firsts.values()].sort((a, b) => b.ms - a.ms);       // newest first, in case they don't all fit
 
-  const total = logs.reduce((n, l) => n + l.size, 0) || 1, parts = []; let n = 0, done = 0, used = 0;
+  const names = nameSites(logs.map((l) => l.s)); logs.forEach((l, i) => { l.from = { ...l.s, site: names[i], gz: l.gz }; });
+  const total = logs.reduce((n, l) => n + l.size, 0) || 1, parts = [], sites = new Set(); let n = 0, done = 0, used = 0;
   const breathe = async () => { tell(`Reading ${Math.min(99, Math.round(done / total * 100))}%: ${num(n)} requests`); await pause(0); at = now(); };
   const read = async (l) => {
-    const ev = [], f = await l.s.get(); let rest = '', k = 0; rd.f = null;
+    const ev = [], f = await l.s.get(); let rest = '', k = 0; rd.f = null; const keep = (e) => { if (e) { e.from = l.from; e.n = k; ev.push(e); n++; } };
     for await (const c of chunks(f, l.gz)) {
       const lines = (rest + c).split('\n'), step = c.length / lines.length; rest = lines.pop();
       for (const x of lines) {
-        const e = rd.line(x.charCodeAt(x.length - 1) === 13 ? x.slice(0, -1) : x); if (e) { ev.push(e); n++; }
-        done += step; if (!(++k & 127) && now() - at > 50) await breathe();
+        k++; keep(rd.line(x.charCodeAt(x.length - 1) === 13 ? x.slice(0, -1) : x));
+        done += step; if (!(k & 127) && now() - at > 50) await breathe();
       }
     }
-    if (rest) { const e = rd.line(rest.replace(/\r$/, '')); if (e) { ev.push(e); n++; } }
+    if (rest) { k++; keep(rd.line(rest.replace(/\r$/, ''))); }
     return ev;
   };
   for (const l of logs) {
     if (n >= MOST) break;
     for (let go = 1; ; go++) {                     // a log in use can refuse once
       const was = n, upTo = done;
-      try { parts.push(await read(l)); used++; break; } catch { n = was; done = upTo; if (go === 3) { busy++; break; } await pause(250); }
+      try { parts.push(await read(l)); used++; sites.add(l.from.site); break; } catch { n = was; done = upTo; if (go === 3) { busy++; break; } await pause(250); }
     }
     if (now() - at > 50) await breathe();
   }
@@ -283,7 +317,7 @@ export async function readLogs(sources, tell, folder) {
   if (busy) notes.push(`${some(busy, 'file', 'files')} couldn't be read.`);
   if (folder && other + copies) notes.push(`Left out ${[other && some(other, "file that isn't a web log", "files that aren't web logs"), copies && some(copies, 'copy', 'copies')].filter(Boolean).join(' and ')}.`);
   if (rd.lost) notes.push(`${some(rd.lost, 'request', 'requests')} came from places the database doesn't know. They count, but have no arc.`);
-  Object.assign(day, { lost: rd.lost, bad: rd.bad, folder: !!folder, other, copies, busy, note: notes.slice(0, 2).join(' ') });
+  Object.assign(day, { sites: sites.size, lost: rd.lost, bad: rd.bad, folder: !!folder, other, copies, busy, note: notes.slice(0, 2).join(' ') });
   return day;
 }
 

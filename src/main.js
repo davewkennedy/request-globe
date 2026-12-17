@@ -13,7 +13,7 @@ import { FlatMap, flatU } from './flat.js';
 import { Hud, SPEEDS } from './hud.js';
 import { Sound } from './audio.js';
 import { SERVER, KINDS, makeDay, firstAfter, turnedAway } from './traffic.js';
-import { Reader, loadGeo, readLogs, fromFiles, fromHandles, fromFolder, fromDrop, toDay, onlyFrom } from './logs.js';
+import { Reader, loadGeo, readLogs, entryOf, fromFiles, fromHandles, fromFolder, fromDrop, toDay, onlyFrom } from './logs.js';
 
 const Q = new URLSearchParams(location.search);
 const phone = matchMedia('(pointer: coarse)').matches && Math.min(screen.width, screen.height) < 900;
@@ -198,6 +198,7 @@ async function main() {
     },
     live() { goLive(); },
     behind: () => head() - S.t,
+    entry: (e) => entryOf(e),
     close() { S.picked = null; arcs.u.uPick.value = -1; hud.card(null); },
     indexAt: (t) => firstAfter(day.ev, t),
     ride() { if (S.picked) ride(S.picked.e); },
@@ -262,11 +263,13 @@ async function main() {
     const rd = new Reader(); let all = [], ready = false, trouble = false;
     const es = stream = new EventSource('/api/live');
     const on = (n, f) => es.addEventListener(n, (m) => { if (stream === es) f(JSON.parse(m.data)); });
-    const rebuild = () => { const t0 = liveStart(); all = all.filter((e) => e.ms >= t0); return toDay(all, t0, 26 * 3600, 'Live from your server'); };
+    const rebuild = () => { const t0 = liveStart(); all = all.filter((e) => e.ms >= t0); return Object.assign(toDay(all, t0, 26 * 3600, 'Live from your server'), { sites: new Set(all.map((e) => e.from.site)).size }); };
     on('hello', (m) => { gap = m.gap; all = []; ready = false; });
     on('lines', (m) => {
       if (m.fields) rd.line(m.fields);
-      const got = []; for (const l of m.lines) { const e = rd.line(l); if (e) got.push(e); }
+      // only where each line starts is kept: a card asks the server for it again
+      const got = [], from = { name: m.file || 'The live log', site: m.site || '', fields: m.fields, dir: m.dir, live: true };
+      m.lines.forEach((l, i) => { const e = rd.line(l); if (e) { e.from = from; e.at = m.at ? m.at[i] : -1; got.push(e); } });
       if (!got.length) return;
       for (const e of got) { all.push(e); gap = Math.max(gap, e.ms - Date.now()); }   // it can't have logged the future
       if (!ready) return;

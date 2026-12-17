@@ -90,6 +90,10 @@ something. It doesn't mean anyone got in.
   flies with it. "Only this visitor" hides everyone else, in the sky, the
   counts and the timeline, so you can see when they came and how often they
   came back.
+- **Show entry**, on a request from your own logs, opens its line exactly as
+  the server wrote it. Point at a part to see what it is, or copy the line.
+  If you opened logs from several sites, the card also says which site it
+  was for, going by the folder or file the log was in.
 - **Click or drag the timeline** to jump. Click a name to go to that wave.
   In your own logs, NemesIIS visits get a name too.
 - **Wheel or pinch on the timeline** to zoom in on part of the log. Then a
@@ -106,6 +110,8 @@ something. It doesn't mean anyone got in.
   press. The Sound button turns it off, and it stays off next time.
   Minimized or behind another window, it plays on and you still hear it.
   The copy on a website goes quiet.
+
+![A request's card with its line from the log, all made up](docs/entry.jpg)
 
 When the log runs out, a card sums it up: how many requests, from how many
 countries, the busiest day, and how many probes and attacks got a page
@@ -177,9 +183,10 @@ map is a Mercator map, so land near the poles looks much bigger than it is.
 The 3D drawing is in `src`, with one file per part: `earth.js`,
 `atmosphere.js`, `sky.js`, `aurora.js`, `arcs.js`, `footprints.js`,
 `shield.js` and `post.js`. The flat map is in `flat.js`, and the globe's
-camera is in `camera.js`. Logs are read and sorted in `logs.js`. The
-timeline is in `timeline.js`, the closing card's sums are in `ending.js`,
-and the other controls are in `hud.js`.
+camera is in `camera.js`. Logs are read and sorted in `logs.js`, and
+`sites.js` works out which site each one belongs to. The timeline is in
+`timeline.js`, the closing card's sums are in `ending.js`, and the other
+controls are in `hud.js`.
 
 ## Credits
 

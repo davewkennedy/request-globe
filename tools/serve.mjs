@@ -8,6 +8,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
+import { nameSites } from '../src/sites.js';
 
 const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist'), geo = path.join(root, 'geo');
@@ -42,8 +43,11 @@ async function live(q, s) {
   if (!open) return;
   say('hello', { gap, folders: c.logs.length });
   const at = new Map(), fields = new Map();          // how far into each file we've read
+  const names = nameSites(c.logs.map((d) => ({ name: '', dirs: d.split(/[\\/]+/).filter(Boolean) })));
 
-  const read = (f, first) => {
+  // Each line goes out with where it starts in its file, so a card can ask
+  // for it again (see /api/line) and the page needn't keep them all.
+  const read = (f, d, first) => {
     let fd; try { fd = fs.openSync(f, 'r'); } catch { return; }
     try {
       const st = at.get(f) || { pos: 0, rest: '' }; at.set(f, st);
@@ -51,11 +55,16 @@ async function live(q, s) {
       const buf = Buffer.alloc(1 << 20);
       for (;;) {
         const n = fs.readSync(fd, buf, 0, buf.length, st.pos); if (!n) break;
+        let o = st.pos - st.rest.length;                  // where the part carried over starts (latin1: a letter a byte)
         st.pos += n;
         const lines = (st.rest + buf.toString('latin1', 0, n)).split('\n'); st.rest = lines.pop();
-        const out = [];
-        for (const l of lines) { const t = Buffer.from(l, 'latin1').toString('utf8').replace(/\r$/, '').replace(/\0/g, ''); if (!t) continue; if (t.startsWith('#')) { if (t.startsWith('#Fields:')) fields.set(f, t); } else out.push(t); }
-        if (out.length) say('lines', { fields: fields.get(f) || null, lines: out, first });
+        const out = [], starts = [];
+        for (const l of lines) {
+          const here = o; o += l.length + 1;
+          const t = Buffer.from(l, 'latin1').toString('utf8').replace(/\r$/, '').replace(/\0/g, ''); if (!t) continue;
+          if (t.startsWith('#')) { if (t.startsWith('#Fields:')) fields.set(f, t); } else { out.push(t); starts.push(here); }
+        }
+        if (out.length) say('lines', { fields: fields.get(f) || null, lines: out, at: starts, first, dir: d, file: path.basename(f), site: names[d] });
       }
     } finally { fs.closeSync(fd); }
   };
@@ -63,13 +72,40 @@ async function live(q, s) {
   const sweep = (first) => {
     if (first || Date.now() - looked > 60e3) {                 // look for new files once a minute
       looked = Date.now(); list = [];
-      for (const dir of c.logs) { try { list.push(...newest(dir, first ? 3 : 2)); } catch (e) { say('trouble', { text: `Can't read the log folder (${e.code || 'error'}).` }); } }
+      for (const [d, dir] of c.logs.entries()) { try { list.push(...newest(dir, first ? 3 : 2).map((x) => ({ ...x, d }))); } catch (e) { say('trouble', { text: `Can't read the log folder (${e.code || 'error'}).` }); } }
     }
     const old = Date.now() + gap - 27 * 3600e3;
-    for (const { f, at: m } of list) if (!first || m > old) read(f, first);
+    for (const { f, d, at: m } of list) if (!first || m > old) read(f, d, first);
   };
   sweep(true); say('ready', {});
   timer = setInterval(() => { if (!open) return; sweep(false); s.write(': still here\n\n'); }, 3000);
+}
+
+// One line of a log that live mode follows, read again when a card shows it.
+// Only a .log file right inside a folder named in live.json, after following
+// any links; only from the start of a line; never more than 64 KB of it.
+const MOST = 65536;
+function line(u, s) {
+  const send = (code, o) => { s.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }).end(JSON.stringify(o)); };
+  const int = (v) => (/^\d{1,15}$/.test(v || '') ? Number(v) : NaN);                         // plain digits only
+  const c = config(), d = int(u.get('dir')), name = u.get('file') || '', from = int(u.get('at')), len = u.has('len') ? int(u.get('len')) : MOST;
+  if (!c || !Array.isArray(c.logs) || !Number.isInteger(d) || d < 0 || d >= c.logs.length) return send(400, { why: 'no such folder' });
+  if (!/^[^\\/:*?"<>|\0]+\.log$/i.test(name) || name !== path.basename(name) || name.startsWith('.')) return send(400, { why: 'not a log file name' });
+  if (!Number.isSafeInteger(from) || from < 0 || !Number.isSafeInteger(len) || len < 1) return send(400, { why: 'no such place in a file' });
+  let fd;
+  try {
+    const dir = fs.realpathSync.native(c.logs[d]), real = fs.realpathSync.native(path.join(c.logs[d], name));
+    if (path.dirname(real) !== dir) return send(403, { why: 'not in that folder' });          // a link that leads somewhere else
+    fd = fs.openSync(real, 'r'); const st = fs.fstatSync(fd);
+    if (!st.isFile()) return send(403, { why: 'not a file' });
+    if (from >= st.size) return send(409, { why: 'changed' });
+    const want = Math.min(len, MOST), back = from > 0 ? 1 : 0, b = Buffer.alloc(want + back);
+    const n = fs.readSync(fd, b, 0, b.length, from - back);
+    if (back && b[0] !== 10) return send(409, { why: 'changed' });                            // no longer the start of a line
+    const body = b.subarray(back, n); let end = body.indexOf(10); const cut = end < 0 && from + body.length < st.size; if (end < 0) end = body.length;
+    return send(200, { line: body.subarray(0, end).toString('utf8').replace(/\r$/, '').replace(/\0/g, ''), cut });
+  } catch (e) { return send(e.code === 'ENOENT' ? 404 : 500, { why: e.code === 'ENOENT' ? 'gone' : "can't read it" }); }
+  finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 
 const server = http.createServer((q, s) => {
@@ -80,6 +116,7 @@ const server = http.createServer((q, s) => {
   let p; try { p = decodeURIComponent(new URL(q.url, 'http://x').pathname); } catch { s.writeHead(400).end(); return; }
   if (p.includes('\0')) { s.writeHead(400).end(); return; }
   if (p === '/api/live') { live(q, s).catch(() => s.end()); return; }
+  if (p === '/api/line') { line(new URL(q.url, 'http://x').searchParams, s); return; }
   if (p === '/api/about') { const c = config(); s.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store' }).end(JSON.stringify({ live: !!(c && c.logs && c.logs.length), geo: fs.existsSync(path.join(geo, 'geo.bin.gz')) })); return; }
   const base = p.startsWith('/geo/') ? geo : dist, rel = p.startsWith('/geo/') ? p.slice(5) : p.slice(1) || 'index.html';
   const f = path.normalize(path.join(base, rel));

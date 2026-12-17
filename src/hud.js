@@ -37,7 +37,7 @@ export class Hud {
     $('tour').onclick = () => act.tour();
     $('sound').onclick = () => act.sound();
     $('clean').onclick = () => this.clean(true);
-    $('close').onclick = () => act.close();
+    $('close').onclick = () => act.close(); $('c-copy').onclick = () => this.copy();
     $('ride').onclick = () => act.ride();
     $('only').onclick = () => act.only(); $('w-all').onclick = () => act.everyone(); $('w-next').onclick = () => act.next();
     $('again').onclick = () => act.toggle(); $('e-close').onclick = () => this.ending(false);
@@ -212,8 +212,9 @@ export class Hud {
   feed(e) { this.feedQ.push(e); if (this.feedQ.length > 40) this.feedQ.splice(0, 30); }
 
   card(e) {
-    const c = $('card'); this.shown = e; document.body.classList.toggle('reading', !!e);
-    c.hidden = !e; if (!e) return;
+    const c = $('card'), fresh = this.shown !== e; this.shown = e; document.body.classList.toggle('reading', !!e);
+    c.hidden = !e; if (!e) { $('c-entry').of = null; document.body.classList.remove('raw'); return; }
+    if (fresh) c.scrollTop = 0;
     c.style.setProperty('--c', KINDS[e.kind].css);
     $('c-path').textContent = `${e.q.m} ${e.q.p}`; $('c-status').textContent = e.status;
     const bad = e.kind >= PROBE;
@@ -228,8 +229,39 @@ export class Hud {
     const day = this.day, when = `${ZONES[this.zone].full.format(day.t0 + e.t * 1000)} ${this.zone === 'utc' ? 'UTC' : 'local time'}`;
     const rows = [['From', placeName(e.city)], ['Address', day.real ? e.ip : `${e.ip} (made up)`], ['Time', when], ['Sent by', e.ua]];
     if (e.q.cve) rows.splice(1, 0, ['Known as', e.q.cve]);
+    const from = e.from; if (from && from.site && day.sites > 1) rows.unshift(['Site', from.site]);
     this.facts('c-facts', rows);
+    if (from) {                              // it's from a log file, not the made-up day
+      const where = make('dd', `${from.name}${e.n ? `, line ${num(e.n)}` : ''}`), b = make('button'); b.id = 'c-show'; b.onclick = () => { this.open = !this.open; this.entry(true); };
+      where.title = [...(from.dirs || []), from.name].join('/'); where.append(' ', b); $('c-facts').append(make('dt', 'Log'), where);
+    }
+    this.entry();
     $('ride').hidden = !e.city || !!e.city.home || this.flat; $('only').textContent = day.only ? 'Show everyone' : 'Only this visitor';
+  }
+  // the request's own line in the log, which stays open from one card to the next
+  async entry(asked) {
+    const e = this.shown, on = !!(this.open && e && e.from), card = $('card'), box = $('c-raw'), code = $('c-entry'), say = (t) => { code.textContent = t; $('c-copy').hidden = true; $('c-hint').textContent = ''; };
+    document.body.classList.toggle('raw', on); if ($('c-show')) $('c-show').textContent = on ? 'Hide entry' : 'Show entry';
+    box.hidden = !on; if (!on) return;
+    // Other rows may take the room, but not all of it. If the card has to
+    // scroll, it brings the entry into view for whoever asked for it.
+    const see = () => {
+      box.style.minHeight = `${Math.min(code.scrollHeight, 150) + 34}px`;
+      if (asked) card.scrollTop = Math.max(card.scrollTop, Math.min(box.offsetTop - 44, box.offsetTop + box.offsetHeight + 12 - card.clientHeight));
+    };
+    if (code.of === e) { see(); return; }
+    const slow = setTimeout(() => { if (code.of === e && this.shown === e) say('Reading the file…'); }, 250); code.of = e; box.classList.add('busy');
+    let got = null, why = ''; try { got = await this.act.entry(e); } catch (x) { why = x.plain ? x.message : "Couldn't read that file again. It may have been moved or changed."; }
+    clearTimeout(slow); if (code.of !== e) return;                 // another request's entry has taken the box
+    if (this.shown !== e) { code.of = null; return; }              // its card is gone: read it again next time
+    box.classList.remove('busy'); if (!got) { say(why); code.of = null; see(); return; }
+    const { line, names } = got, parts = line.split(' '), known = names && names.length === parts.length;
+    code.replaceChildren(...(known ? parts.flatMap((p, i) => { const s = make('span', p); s.title = names[i]; return i ? [' ', s] : [s]; }) : [line])); this.line0 = line; code.scrollTop = 0;
+    $('c-copy').hidden = false; $('c-copy').textContent = 'Copy'; $('c-hint').textContent = got.cut ? 'The first 64 KB of a very long line.' : known && matchMedia('(hover: hover)').matches ? 'Point at a part to see its name.' : ''; see();
+  }
+  async copy() {
+    try { await navigator.clipboard.writeText(this.line0); } catch { getSelection().selectAllChildren($('c-entry')); if (!document.execCommand('copy')) return; }
+    $('c-copy').textContent = 'Copied'; clearTimeout(this.copyT); this.copyT = setTimeout(() => { $('c-copy').textContent = 'Copy'; }, 1500);
   }
   facts(id, rows) { $(id).replaceChildren(...rows.flatMap(([a, b]) => [make('dt', a), make('dd', b)])); }
 
