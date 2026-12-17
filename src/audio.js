@@ -1,6 +1,8 @@
 // All the sound is made on the spot: a low hum for space, a soft bell when
-// a page is served, and a dull knock when something hits the shield. The hum
-// has a switch of its own.
+// a page is served (an octave lower and quieter when a request is only sent
+// on to another address), and a dull knock when something hits the shield.
+// The hum has a switch of its own.
+import { REDIRECT, ATTACK } from './traffic.js';
 //
 // It's on from the start, but browsers keep a page silent until you click,
 // tap or press a key. So it waits for that, then fades in. If you turn it
@@ -83,16 +85,16 @@ export class Sound {
     this.next = t + 0.055 + Math.random() * 0.03;
     const p = c.createStereoPanner(); p.pan.value = Math.max(-0.9, Math.min(0.9, pan));
     const g = c.createGain(); g.connect(p); p.connect(this.out); p.connect(this.verb);
-    if (kind === 0) {
-      const f = [523.25, 587.33, 698.46, 783.99, 880, 1046.5][(Math.random() * 6) | 0];
+    if (kind <= REDIRECT) {
+      const low = kind === REDIRECT, f = [523.25, 587.33, 698.46, 783.99, 880, 1046.5][(Math.random() * 6) | 0] * (low ? 0.5 : 1);
       for (const [m, a] of [[1, 0.05], [2.01, 0.016]]) {
         const o = c.createOscillator(), e = c.createGain(); o.frequency.value = f * m;
-        e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(a, t + 0.006); e.gain.exponentialRampToValueAtTime(0.0001, t + 1.5 / m);
+        e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(low ? a * 0.7 : a, t + 0.006); e.gain.exponentialRampToValueAtTime(0.0001, t + 1.5 / m);
         o.connect(e).connect(g); o.start(t); o.stop(t + 1.6);
       }
       g.gain.value = 1;
     } else {
-      const o = c.createOscillator(), e = c.createGain(), f = kind >= 3 ? 92 : 128;
+      const o = c.createOscillator(), e = c.createGain(), f = kind >= ATTACK ? 92 : 128;
       o.frequency.setValueAtTime(f * 1.8, t); o.frequency.exponentialRampToValueAtTime(f * 0.55, t + 0.16);
       e.gain.setValueAtTime(0.16 * strength, t); e.gain.exponentialRampToValueAtTime(0.0001, t + 0.3);
       o.connect(e).connect(g); o.start(t); o.stop(t + 0.32);

@@ -65,9 +65,13 @@ requests at once. With more than that, it keeps the newest.
 
 ## The colors
 
-They show what the visitor was after, not what the server answered.
+They show what the visitor was after, not what the server answered. Only
+ordinary requests are split by the answer.
 
-- **Blue, Served.** An ordinary request that got an answer.
+- **Blue, Served.** An ordinary request that got what it asked for (2xx).
+- **Mint, Redirects.** An ordinary request answered with a 3xx: sent on to
+  another address, such as the https one, or told that nothing had changed
+  since the browser's last copy (304).
 - **White, Not found.** An ordinary request that missed, such as an old
   link. Real logs call this Errors.
 - **Amber, Probe.** Looking for passwords, logins or weak spots. Most

@@ -99,7 +99,7 @@ body.drop::after { content: "Drop log files or a folder to play them"; position:
 .pin::before { content: ""; position: absolute; width: 17px; height: 1px; background: var(--soft); transform-origin: 0 0; transform: rotate(-45deg); }
 
 #card, #end { position: absolute; z-index: 2; left: calc(var(--pad) + var(--l)); bottom: calc(160px + var(--b)); width: min(370px, calc(100vw - 2 * var(--pad))); padding: 16px 18px 16px; background: rgba(8, 13, 21, .86); border: 1px solid var(--line); border-radius: 10px; text-shadow: none; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); user-select: text; -webkit-user-select: text; }
-#card { --py: 16px; --px: 18px; display: flex; flex-direction: column; max-height: calc(100vh - 420px - var(--t) - var(--b)); padding: var(--py) var(--px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(160, 190, 230, .35) transparent; }
+#card { --py: 16px; --px: 18px; display: flex; flex-direction: column; max-height: calc(100vh - 450px - var(--t) - var(--b)); padding: var(--py) var(--px); overflow-y: auto; scrollbar-width: thin; scrollbar-color: rgba(160, 190, 230, .35) transparent; }      /* starts below all six counts */
 #card > * { flex-shrink: 0; }
 #card .x { position: sticky; top: calc(5px - var(--py)); right: auto; z-index: 1; align-self: flex-end; margin: calc(5px - var(--py)) calc(5px - var(--px)) calc(var(--py) - 45px) 0; border-radius: 50%; background: rgba(8, 13, 21, .7); }       /* it stays put when the card scrolls */
 #card[hidden], #end[hidden], #who[hidden], .acts button[hidden] { display: none; }
@@ -193,7 +193,7 @@ body.over #note { opacity: 0; }
   body.raw #tally button { pointer-events: none; }
   body.raw #card { max-height: calc(100vh - 256px - var(--t) - var(--b)); }
 }
-@media (max-height: 765px) {
+@media (max-height: 795px) {                      /* too short for a card below all six counts */
   #card { max-height: calc(100vh - 256px - var(--t) - var(--b)); }
   body.reading #tally, body.over #tally { opacity: 0; }
   body.reading #tally button, body.over #tally button { pointer-events: none; }
@@ -221,7 +221,7 @@ body.over #note { opacity: 0; }
   #zone button { padding: 9px 9px; }
   #clock span { font-size: 13px; }
   #tally::before { display: none; }
-  #tally { left: calc(var(--pad) - 8px); right: calc(var(--pad) - 8px); top: auto; bottom: calc(174px + var(--b)); grid-template-columns: repeat(5, 1fr); }
+  #tally { left: calc(var(--pad) - 8px); right: calc(var(--pad) - 8px); top: auto; bottom: calc(174px + var(--b)); grid-template-columns: repeat(3, 1fr); }      /* six kinds: two rows of three */
   #tally button { grid-template-columns: 9px 1fr; gap: 1px 6px; padding: 6px 4px 6px 8px; min-height: 44px; }
   #tally span { min-width: 0; font-size: 12px; white-space: nowrap; grid-row: 2; grid-column: 1 / -1; }
   #tally .n { grid-row: 1; grid-column: 2; font-size: 13px; }
@@ -230,7 +230,7 @@ body.over #note { opacity: 0; }
   #play { grid-row: 2; }
   #keys { justify-content: space-between; }
   #names button:not(.on) { display: none; }
-  #note { bottom: calc(240px + var(--b)); }
+  #note { bottom: calc(290px + var(--b)); }       /* above both rows of counts */
   #card, #end { left: 10px; right: 10px; width: auto; bottom: calc(164px + var(--b)); padding: 14px 15px; }
   #card { --py: 14px; --px: 15px; }
   #card, body.raw #card { max-height: calc(100vh - 268px - var(--t) - var(--b)); }

@@ -74,8 +74,9 @@ export class FlatMap {
     const zoom = this.want ? this.full / this.want.u : 1;
     this.w = w; this.h = h; this.W = W; this.full = Math.max(TAU / w, 3 / h);          // the whole way around, or as much as a wide window needs
     // On a tall screen the whole world is only a thin strip, so start closer:
-    // enough to fill the space between the controls, with Europe and Japan still in
-    const over = 100, under = w <= 640 ? clamp(h * 0.375, 255, 315) : 240, H = (TOP - BOTTOM) / this.full;
+    // enough to fill the space between the controls, with Europe and Japan still in.
+    // On a phone the counts are two rows above the timeline: keep the map above them.
+    const over = 100, under = w <= 640 ? clamp(h * 0.375, 285, 315) : 240, H = (TOP - BOTTOM) / this.full;
     this.start = H < h ? clamp((h - over - under) / H, 1, TALL) : 1;
     const spare = Math.max(0, h - H * this.start), up = Math.min(spare, under - over) / 2;
     this.above = spare / 2 - up; this.below = spare / 2 + up;              // what that leaves empty above and below the map, in pixels

@@ -2,7 +2,11 @@
 // card works out where its light is from the launch time alone, so
 // thousands of them cost the processor almost nothing.
 import * as THREE from 'three';
-import { KINDS, turnedAway } from './traffic.js';
+import { KINDS, GONE, ATTACK, turnedAway } from './traffic.js';
+
+// the kind goes to the graphics card as a number: attacks shine brighter,
+// and served and redirected requests a little dimmer
+const LOUDER = `${ATTACK - 0.5}`, QUIETER = `${GONE - 0.5}`;
 import { clamp } from './geo.js';
 import { FLAT_GLSL, BOW_GLSL, bow, flatU } from './flat.js';
 
@@ -105,7 +109,7 @@ export class Arcs {
         float fall = exp(-back * 5.2) * 1.0 + exp(-back * 1.7) * 0.16;
         fall *= smoothstep(1.0, 0.75, back) * smoothstep(0.0, 0.03, t + 0.01);
         float a = fall * 1.75 + picked * 0.9;
-        vC = vec4(iCol, a * (iQ.y > 2.5 ? 1.25 : iQ.y < 0.5 ? 0.80 : 1.0));
+        vC = vec4(iCol, a * (iQ.y > ${LOUDER} ? 1.25 : iQ.y < ${QUIETER} ? 0.80 : 1.0));
         vV = position.y;
       }`, /* glsl */`
       varying vec4 vC; varying float vV; uniform float uDim, uGain, uCover;
@@ -126,7 +130,7 @@ export class Arcs {
         vec4 c = seen(along(h));
         float w = clamp(24.0 / c.w, 7.0, 42.0) * uDpr;
         c.xy += position.xy * w / uPx * c.w; gl_Position = c;
-        vC = mix(iCol, vec3(1.0), 0.25) * smoothstep(0.0, 0.05, h) * (iQ.y > 2.5 ? 1.3 : 1.0);
+        vC = mix(iCol, vec3(1.0), 0.25) * smoothstep(0.0, 0.05, h) * (iQ.y > ${LOUDER} ? 1.3 : 1.0);
       }`, /* glsl */`
       varying vec2 vU; varying vec3 vC; uniform float uDim, uGain, uCover;
       void main() {

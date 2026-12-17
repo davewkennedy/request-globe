@@ -3,7 +3,7 @@
 //
 // Log lines are written by strangers. Nothing from one is ever used as HTML:
 // it only reaches the page as plain text (see hud.js).
-import { SERVER, OK, GONE, PROBE, ATTACK, NEMESIS, buildDay, firstAfter, turnedAway } from './traffic.js';
+import { SERVER, OK, REDIRECT, GONE, PROBE, ATTACK, NEMESIS, buildDay, firstAfter, turnedAway } from './traffic.js';
 import { nameSites } from './sites.js';
 import { num, some, the } from './ending.js';
 
@@ -109,7 +109,7 @@ export function classify(m, p, status, ua) {
     else if (m === 'POST' && (status === 404 || status === 405)) { kind = PROBE; group = 'scan'; why = "Sending data to an address that doesn't take any."; }
     else { kind = GONE; why = status >= 500 ? 'An ordinary request the server had trouble with.' : "Asked for something that isn't there or isn't allowed."; }
   }
-  if (kind === null) { kind = OK; why = BOT.test(ua) ? 'A search engine or another robot that says who it is.' : PART.test(p.split('?')[0]) ? 'Part of a page someone opened: the browser fetches these on its own.' : 'Someone or something opened this page.'; }
+  if (kind === null) { kind = status >= 300 && status < 400 ? REDIRECT : OK; why = BOT.test(ua) ? 'A search engine or another robot that says who it is.' : PART.test(p.split('?')[0]) ? 'Part of a page someone opened: the browser fetches these on its own.' : 'Someone or something opened this page.'; }
   r = { kind, q: { m, p: p.length > 300 ? p.slice(0, 300) + '…' : p, why, cve, group } };
   if (shared.size > 60000) shared.clear();
   shared.set(key, r);

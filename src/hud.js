@@ -3,7 +3,7 @@
 //
 // Real logs hold text written by strangers, so anything from a request goes
 // in with textContent, never as HTML.
-import { KINDS, PROBE, NEMESIS, totalsAt, turnedAway } from './traffic.js';
+import { KINDS, GONE, PROBE, NEMESIS, totalsAt, turnedAway } from './traffic.js';
 import { clamp } from './geo.js';
 import { Timeline } from './timeline.js';
 import { num, some, placeName, sumUp } from './ending.js';
@@ -132,8 +132,8 @@ export class Hud {
     for (const [id, s] of [['m-demo', 'demo'], ['m-file', 'files'], ['m-folder', 'folder'], ['m-live', 'live']]) $(id).setAttribute('aria-checked', (src === 'files' && day.folder ? 'folder' : src) === s);
     if (src !== 'live') this.sub(day.label);
     const year = (ms) => new Date(ms).getFullYear(); this.dated = !!day.real && (year(day.t0) !== year(Date.now()) || year(day.t0 + day.span * 1000) !== year(day.t0)); this.minute = null;
-    this.nums[1].previousElementSibling.textContent = day.real ? 'Errors' : KINDS[1].label;
-    this.nums[1].parentNode.title = day.real ? 'Ordinary requests that failed, such as an old link' : KINDS[1].tip;
+    this.nums[GONE].previousElementSibling.textContent = day.real ? 'Errors' : KINDS[GONE].label;
+    this.nums[GONE].parentNode.title = day.real ? 'Ordinary requests that failed, such as an old link' : KINDS[GONE].tip;
     if (!same) { $('feed').replaceChildren(); $('shade').style.setProperty('--rows', this.shaded = 0); this.feedQ.length = 0; this.wave = null; $('note').classList.remove('on'); }
     this.line.setDay(day, same);
     if (!same) this.line.mark(null);

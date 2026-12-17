@@ -18,10 +18,13 @@ export const CITIES = C.split('|').map((s) => {
 });
 
 // Sorted by what the visitor was after, not by what the server answered.
+// Only the ordinary ones are split by the answer: served, sent on, missed.
 // The colors were picked to stay apart for color-blind eyes as well.
-export const OK = 0, GONE = 1, PROBE = 2, ATTACK = 3, NEMESIS = 4;
+// Ordinary kinds come first: anything from PROBE on is someone up to no good.
+export const OK = 0, REDIRECT = 1, GONE = 2, PROBE = 3, ATTACK = 4, NEMESIS = 5;
 export const KINDS = [
-  { key: 'ok', label: 'Served', color: [0.10, 0.56, 1.0], css: '#3cb4ff', tip: 'Ordinary requests that got an answer' },
+  { key: 'ok', label: 'Served', color: [0.10, 0.56, 1.0], css: '#3cb4ff', tip: 'Ordinary requests that got what they asked for (2xx)' },
+  { key: 'redirect', label: 'Redirects', color: [0.22, 0.80, 0.40], css: '#8cf5b4', tip: 'Ordinary requests answered with a 3xx: sent on to another address, or told nothing had changed' },
   { key: 'gone', label: 'Not found', color: [0.66, 0.70, 0.78], css: '#e4e7ec', tip: 'Ordinary requests that missed: an old link, a missing picture' },
   { key: 'probe', label: 'Probe', color: [1.0, 0.42, 0.03], css: '#ffb02e', tip: 'Looking for passwords, logins or weak spots, whatever the server answered' },
   { key: 'attack', label: 'Attack', color: [1.0, 0.045, 0.13], css: '#ff3b50', tip: 'Trying to use a known hole, or looking for a back door' },
@@ -102,7 +105,15 @@ export function makeDay(seed = 20261221) {
   const ip = (long = 0.1) => (r() < long || !short.length ? `2001:db8:${((r() * 65535) | 0).toString(16)}:${((r() * 4095) | 0).toString(16)}::${((r() * 255) | 0 || 1).toString(16)}` : short.splice((r() * short.length) | 0, 1)[0]);
   const ev = [];
   const add = (t, city, q, kind, status, who, ua, wave = null) => {
-    if (t >= 0 && t < DAY) ev.push({ t, city, q, kind, status, ip: who, ua, wave, seed: r() });
+    if (t >= 0 && t < DAY) { ev.push({ t, city, q, kind, status, ip: who, ua, wave, seed: r() }); return true; }
+    return false;
+  };
+  // A redirect, and a moment later the request it sent them on to. This adds
+  // no random draw, so the rest of the day comes out the same as before.
+  const sentOn = (t, city, q, who, ua) => {
+    if (!add(t, city, q, REDIRECT, 301, who, ua)) return;
+    const e = ev[ev.length - 1];
+    if (t + 0.4 < DAY) ev.push({ ...e, t: t + 0.4, kind: OK, status: 200, seed: (e.seed + 0.5) % 1 });
   };
   const hourHere = (t, lon) => ((t / 3600 + lon / 15) % 24 + 24) % 24;
   const awake = (h) => 0.08 + 0.92 * Math.pow(0.5 - 0.5 * Math.cos(((h - 4) / 24) * 6.2831853), 1.4);
@@ -114,15 +125,30 @@ export function makeDay(seed = 20261221) {
     const who = ip(0.65), ua = pick(PEOPLE_UA), pages = 1 + ((r() * r() * 5) | 0);
     for (let p = 0; p < pages; p++) {
       if (r() < 0.04) add(t, city, pick(OLD), GONE, 404, who, ua);
-      else add(t, city, weighted(PAGES, (x) => x.w), OK, r() < 0.06 ? 301 : 200, who, ua);
-      if (p === 0) { const k = 2 + ((r() * 4) | 0); for (let j = 0; j < k; j++) add(t + 1 + r() * 5, city, PARTS[(j + ((r() * 2) | 0)) % PARTS.length], OK, r() < 0.3 ? 304 : 200, who, ua); }
+      else {
+        // some come by an old address (http://, or www.) and are sent on
+        const page = weighted(PAGES, (x) => x.w);
+        if (r() < 0.12) sentOn(t, city, page, who, ua); else add(t, city, page, OK, 200, who, ua);
+      }
+      if (p === 0) {
+        const k = 2 + ((r() * 4) | 0);
+        for (let j = 0; j < k; j++) {
+          // now and then the browser already has a part, and nothing changed (304)
+          const at = t + 1 + r() * 5, part = PARTS[(j + ((r() * 2) | 0)) % PARTS.length], same = r() < 0.04;
+          add(at, city, part, same ? REDIRECT : OK, same ? 304 : 200, who, ua);
+        }
+      }
       t += 25 + r() * r() * 400;
     }
   }
   // search engines: slow, steady, polite
   for (const name of ['Ashburn', 'Dublin', 'San Jose', 'Helsinki']) {
     const city = CITIES.find((c) => c.name === name), who = ip();
-    for (let t = r() * 700; t < DAY; t += 260 + r() * 900) add(t, city, pick(BOTS), OK, r() < 0.25 ? 304 : 200, who, 'A search engine crawler');
+    for (let t = r() * 700; t < DAY; t += 260 + r() * 900) {
+      // old links and the http:// address get sent on, and a crawler follows
+      const q = pick(BOTS), x = r(), ua = 'A search engine crawler';
+      if (x < 0.2) sentOn(t, city, q, who, ua); else add(t, city, q, x < 0.23 ? REDIRECT : OK, x < 0.23 ? 304 : 200, who, ua);
+    }
   }
   // the background hiss every public server hears, from scanners that keep coming back
   const scanners = Array.from({ length: 220 }, () => ({ city: r() < 0.6 ? pick(CITIES.filter((c) => c.hub)) : weighted(CITIES, (c) => c.w), who: ip(), ua: pick(TOOL_UA) }));

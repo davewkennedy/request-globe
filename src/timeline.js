@@ -1,7 +1,7 @@
 // The timeline: a bar for each slice of the log, with hours and dates under
 // it and names over the busy parts. The wheel zooms in on it. Zoomed in, a
 // drag slides it along, and it keeps up with the log as that plays.
-import { KINDS, firstAfter } from './traffic.js';
+import { KINDS, GONE, firstAfter } from './traffic.js';
 import { clamp, sky, dir } from './geo.js';
 
 const $ = (id) => document.getElementById(id);
@@ -217,7 +217,7 @@ export class Timeline {
     this.top = this.top ? this.top * Math.pow(top / this.top, 0.25) : top;             // ease to a new height
     if (Math.abs(this.top - top) > top * 0.01) this.dirty = true; else this.top = top;
     for (let k = 0; k < K; k++) {
-      g.fillStyle = KINDS[k].css; g.globalAlpha = k === 0 ? 0.75 : 0.95;
+      g.fillStyle = KINDS[k].css; g.globalAlpha = k < GONE ? 0.75 : 0.95;
       for (const r of rows) {
         if (!r.v[k]) continue;
         const H = clamp(Math.sqrt(r.sum / this.top) * (base - 8), 1.5, base - 4), z = H * r.v[k] / r.sum;

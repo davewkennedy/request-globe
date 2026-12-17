@@ -12,7 +12,7 @@ import { Rig } from './camera.js';
 import { FlatMap, flatU } from './flat.js';
 import { Hud, SPEEDS } from './hud.js';
 import { Sound } from './audio.js';
-import { SERVER, KINDS, makeDay, firstAfter, turnedAway } from './traffic.js';
+import { SERVER, KINDS, PROBE, makeDay, firstAfter, turnedAway } from './traffic.js';
 import { Reader, loadGeo, readLogs, entryOf, fromFiles, fromHandles, fromFolder, fromDrop, toDay, onlyFrom } from './logs.js';
 
 const Q = new URLSearchParams(location.search);
@@ -355,7 +355,7 @@ async function main() {
       this.i = (this.i + 1) % this.shots.length; this.next = 1;
       const s = this.shots[this.i];
       if (s.ride) {
-        const pool = day.ev.slice(S.idx, S.idx + 260).filter((e) => e.kind >= 2 && placed(e) && (!S.only || e.t < S.t + 5 * S.speed) && spot(e.city).angleTo(shield.S) > 0.9);
+        const pool = day.ev.slice(S.idx, S.idx + 260).filter((e) => e.kind >= PROBE && placed(e) && (!S.only || e.t < S.t + 5 * S.speed) && spot(e.city).angleTo(shield.S) > 0.9);
         if (pool.length) { this.left = 0.5; ride(pool[(pool.length * 0.37) | 0]); } else this.left = 0;
         return;
       }
