@@ -138,12 +138,15 @@ async function main() {
   // Live, the next ten seconds may not be in yet. Until they are, a redirect
   // counts as followed, as most are.
   const heard = (e) => { const ev = whole.ev; return ev.length > 0 && ev[ev.length - 1].t >= e.t + 10; };
-  const showing = (a, b) => { let n = 0; for (let i = a; i < b; i++) if (S.shown[day.ev[i].kind]) n++; return n; };
+  // What the filter lets through: its own kind, and what a redirect sent
+  // the visitor on to while redirects are showing. That keeps its own color.
+  const seen = (e) => S.shown[e.kind] || (!!e.sentBy && S.shown[e.sentBy.kind]);
+  const showing = (a, b) => { let n = 0; for (let i = a; i < b; i++) if (seen(day.ev[i])) n++; return n; };
   function refill() {                      // after a jump, fill the sky as if it had been running
     arcs.clear(); shield.clear(); due.length = 0;
     S.idx = firstAfter(day.ev, S.t);
     const from = firstAfter(day.ev, S.t - 2.4 * S.speed), keep = Math.min(1, arcs.N * 0.6 / Math.max(1, showing(from, S.idx)));
-    for (let i = from; i < S.idx; i++) { const e = day.ev[i]; if (S.shown[e.kind] && e.seed < keep) launch(e, S.now - (S.t - e.t) / S.speed); }
+    for (let i = from; i < S.idx; i++) { const e = day.ev[i]; if (seen(e) && e.seed < keep) launch(e, S.now - (S.t - e.t) / S.speed); }
     while (due.length && due[0].lands < S.now) due.shift();
   }
 
@@ -269,25 +272,41 @@ async function main() {
   const liveStart = () => Math.floor((Date.now() + gap - 24 * HOUR) / HOUR) * HOUR;
   function toHead() { S.live = true; S.speed = 1; S.playing = true; S.t = head(); refill(); state(); }
   async function goLive() {
-    stopLive(); hud.say('Opening the server log…');
+    stopLive(); hud.say('Connecting to your server…');
     try { await loadGeo(); } catch (e) { hud.say(e.message); return; }
     const rd = new Reader(); let all = [], ready = false, trouble = false;
     const es = stream = new EventSource('/api/live');
     const on = (n, f) => es.addEventListener(n, (m) => { if (stream === es) f(JSON.parse(m.data)); });
-    const rebuild = () => { const t0 = liveStart(); all = all.filter((e) => e.ms >= t0); return Object.assign(toDay(all, t0, 26 * 3600, 'Live from your server'), { sites: new Set(all.map((e) => e.from.site)).size }); };
-    on('hello', (m) => { gap = m.gap; all = []; ready = false; });
+    // A little more than the day is kept: the day starts earlier if the
+    // server's clock turns out to be behind ours.
+    const rebuild = () => { const t0 = liveStart(); all = all.filter((e) => e.ms >= t0 - 2 * HOUR); const ev = all.filter((e) => e.ms >= t0); return Object.assign(toDay(ev, t0, 26 * 3600, 'Live from your server'), { sites: new Set(ev.map((e) => e.from.site)).size }); };
+    // the same moment, in a day that may now start at another hour
+    const rebase = () => {
+      const t0 = day.t0; whole = rebuild(); day = part(); const back = (t0 - day.t0) / 1000; S.t += back; if (S.visit !== null) S.visit += back;
+      hud.setDay(day, 'live', true); hud.who(day); prints.setDay(day); S.idx = firstAfter(day.ev, S.t);
+    };
+    // The server's clock is asked in the background, so its answer can come
+    // after the first lines. Until it does, the log's own latest time leads.
+    let clk = 0, seenMs = -Infinity; const regap = () => { gap = Math.max(clk, seenMs); };
+    on('hello', (m) => { clk = m.gap || 0; seenMs = -Infinity; regap(); all = []; ready = false; });
+    on('clock', (m) => {
+      const was = gap; clk = m.gap || 0; regap();
+      if (!ready || gap === was) return;
+      rebase();
+      if (S.live && gap < was) { if (S.riding) endRide(true); act.close(); toHead(); }    // its clock is behind ours: the sky starts again from there
+    });
     on('lines', (m) => {
       if (m.fields) rd.line(m.fields);
       // only where each line starts is kept: a card asks the server for it again
       const got = [], from = { name: m.file || 'The live log', site: m.site || '', fields: m.fields, dir: m.dir, live: true };
       m.lines.forEach((l, i) => { const e = rd.line(l); if (e) { e.from = from; e.at = m.at ? m.at[i] : -1; got.push(e); } });
       if (!got.length) return;
-      for (const e of got) { all.push(e); gap = Math.max(gap, e.ms - Date.now()); }   // it can't have logged the future
+      for (const e of got) { all.push(e); seenMs = Math.max(seenMs, e.ms - Date.now()); }   // it can't have logged the future
+      regap();
       if (!ready) return;
-      const t0 = day.t0; whole = rebuild(); day = part(); const back = (t0 - day.t0) / 1000; S.t += back; if (S.visit !== null) S.visit += back;
-      hud.setDay(day, 'live', true); hud.who(day); prints.setDay(day); S.idx = firstAfter(day.ev, S.t);
+      rebase();
       // written to the log late: show them now rather than not at all
-      if (S.live) for (const e of got.slice(-400)) if (e.t < S.t && e.t > S.t - 900 && S.shown[e.kind] && (!S.only || e.ip === S.only.ip)) { hud.feed(e); launch(e, S.now + Math.random() * 4); }
+      if (S.live) for (const e of got.slice(-400)) if (e.t < S.t && e.t > S.t - 900 && seen(e) && (!S.only || e.ip === S.only.ip)) { hud.feed(e); launch(e, S.now + Math.random() * 4); }
     });
     // open with the last hour in half a minute; frame() goes live when it catches up
     on('ready', () => { ready = true; const d = rebuild(); setDay(d, 'live', Math.max(0, (Date.now() + gap - LAG - d.t0) / 1000 - 3600)); S.speed = 120; state(); if (!trouble) hud.say(''); });
@@ -460,7 +479,7 @@ async function main() {
     S.room = Math.min(most * 0.6, S.room + most * dt); const chance = S.room / Math.max(1, n);
     for (let i = S.idx; i < end; i++) {
       const e = day.ev[i];
-      if (!S.shown[e.kind]) continue;
+      if (!seen(e)) continue;
       hud.feed(e);
       if (chance < 1 && Math.random() > chance) continue;
       S.room--;

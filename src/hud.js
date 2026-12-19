@@ -207,7 +207,8 @@ export class Hud {
   // someone else is showing: fill the list as if it had been running, and start the caption over
   restart(i) {
     this.wave = null; $('note').classList.remove('on'); this.line.mark(null);
-    const list = []; for (const ev = this.day.ev; i-- > 0 && list.length < this.rows;) if (this.line.on[ev[i].kind]) list.push(this.row(ev[i]));
+    const on = this.line.on, list = [];        // what a showing redirect led to is listed too, as in the sky
+    for (const ev = this.day.ev; i-- > 0 && list.length < this.rows;) { const e = ev[i]; if (on[e.kind] || (e.sentBy && on[e.sentBy.kind])) list.push(this.row(e)); }
     this.feedQ.length = 0; $('feed').replaceChildren(...list); this.shadeFeed();
   }
   feed(e) { this.feedQ.push(e); if (this.feedQ.length > 40) this.feedQ.splice(0, 30); }

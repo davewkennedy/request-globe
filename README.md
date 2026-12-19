@@ -118,7 +118,8 @@ something. It doesn't mean anyone got in.
 - **Wheel or pinch on the timeline** to zoom in on part of the log. Then a
   drag slides it left and right. "Whole log" zooms back out.
 - **Click a count** at the top left to hide or show that kind of request,
-  in the sky and on the timeline.
+  in the sky and on the timeline. Showing redirects also shows what each
+  visitor asked for next, in its own color.
 - **Click the speed** to pick another, from real time to a day a second.
   A day a second plays half a year in three minutes. At that speed the sun,
   moon and stars hold still, or night would sweep round the Earth every

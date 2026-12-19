@@ -26,6 +26,8 @@ const config = () => {
 // How far the server's clock is from this PC's, in milliseconds. Asks the
 // Windows time service, so it leaves no trace in the web log.
 const clockGap = (host) => new Promise((done) => {
+  const fake = /^(\d+),(-?\d+)$/.exec(process.env.GLOBE_TEST_CLOCK || '');     // for tests: "wait ms,gap ms"
+  if (fake) return void setTimeout(() => done(+fake[2]), +fake[1]);
   if (!host || !/^[\w.-]+$/.test(host) || host.startsWith('-')) return done(0);
   execFile('w32tm', ['/stripchart', `/computer:${host}`, '/samples:1', '/dataonly'], { timeout: 9000, windowsHide: true }, (e, out) => {
     const m = /,\s*([+-]\d+\.\d+)s/.exec(out || ''); done(m ? Math.round(+m[1] * 1000) : 0);
@@ -54,8 +56,10 @@ function folders(logs, trouble) {
     try {
       const real = fs.realpathSync.native(base);
       if (hasLogs(base)) add(String(i), base);
-      for (const e of fs.readdirSync(base, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
-        if (e.name.startsWith('.') || !SUB.test(e.name)) continue;
+      // Only folders and links get a closer look: asking about every log
+      // file in a big folder on a share takes seconds.
+      const subs = fs.readdirSync(base, { withFileTypes: true }).filter((e) => (e.isDirectory() || e.isSymbolicLink()) && !e.name.startsWith('.') && SUB.test(e.name));
+      for (const e of subs.sort((a, b) => a.name.localeCompare(b.name))) {
         const dir = path.join(base, e.name);
         let r; try { r = fs.realpathSync.native(dir); } catch { continue; }
         if (path.dirname(r) !== real || !fs.statSync(r).isDirectory() || !hasLogs(dir)) continue;   // a link elsewhere, a file, or no logs
@@ -83,11 +87,13 @@ async function live(q, s) {
   const say = (type, data) => s.write(`event: ${type}\ndata: ${JSON.stringify(data)}\n\n`);
   let open = true; q.on('close', () => { open = false; clearInterval(timer); });
   let timer = null;
-  const gap = await clockGap(c.clock);
-  if (!open) return;
   const trouble = (e) => say('trouble', { text: `Can't read the log folder (${e.code || 'error'}).` });
   let dirs = folders(c.logs, () => {});
-  say('hello', { gap, folders: dirs.length });
+  say('hello', { gap: 0, folders: dirs.length });
+  // Asking the server's clock can take seconds, so the log starts at once
+  // and the answer follows when it comes.
+  let gap = 0;
+  clockGap(c.clock).then((g) => { gap = g; if (open && g) say('clock', { gap: g }); });
   const at = new Map(), fields = new Map();          // how far into each file we've read
   let names = {};
   const nameAll = () => { const n = nameSites(dirs.map((x) => ({ name: '', dirs: x.dir.split(/[\\/]+/).filter(Boolean) }))); names = Object.fromEntries(dirs.map((x, i) => [x.key, n[i]])); };
