@@ -174,7 +174,10 @@ The cog at the bottom right has seven settings. They're all remembered.
 Copy `live.example.json` to `live.json` and fill in:
 
 - `logs`: the folder your server writes its log to. You can list more than
-  one. The globe only ever reads it.
+  one, or name the folder that holds a folder for each site (on IIS,
+  `LogFiles`, with `W3SVC1`, `W3SVC2` and so on inside). The globe then
+  follows every site in it, including ones added later. It looks one
+  level down only, and only ever reads.
 - `clock`: optional, and only on Windows. The server's name or address on
   your network. The globe asks how far off that server's clock is, so it
   can keep up with the log. Times on screen are always the log's own.

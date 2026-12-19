@@ -236,7 +236,7 @@ export async function entryOf(e) {
   let n = 0, rest = '', fields = '', line = null, cut = false;
   if (from.live) {
     fields = from.fields || '';
-    const r = await fetch(`api/line?dir=${from.dir}&file=${encodeURIComponent(from.name)}&at=${e.at}`, { cache: 'no-store' }).catch(() => null);
+    const r = await fetch(`api/line?dir=${encodeURIComponent(from.dir)}&file=${encodeURIComponent(from.name)}&at=${e.at}`, { cache: 'no-store' }).catch(() => null);
     const o = r && await r.json().catch(() => null);
     if (!o) throw plain("Couldn't reach the globe's own server to read that file.");
     if (r.status === 404) throw plain('That file has been moved or deleted since it was read.');

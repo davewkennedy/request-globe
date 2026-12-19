@@ -14,7 +14,14 @@ const root = path.join(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dist = path.join(root, 'dist'), geo = path.join(root, 'geo');
 const port = +process.argv[2] || 8260;
 const types = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript', '.json': 'application/json', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.gz': 'application/gzip', '.bin': 'application/octet-stream', '.ico': 'image/x-icon', '.txt': 'text/plain; charset=utf-8' };
-const config = () => { try { return JSON.parse(fs.readFileSync(process.argv[3] || path.join(root, 'live.json'), 'utf8')); } catch { return null; } };
+const config = () => {
+  try {
+    const c = JSON.parse(fs.readFileSync(process.argv[3] || path.join(root, 'live.json'), 'utf8'));
+    if (c && typeof c.logs === 'string') c.logs = [c.logs];                     // one folder needn't be a list
+    if (c && Array.isArray(c.logs)) c.logs = c.logs.filter((d) => typeof d === 'string' && d);
+    return c;
+  } catch { return null; }
+};
 
 // How far the server's clock is from this PC's, in milliseconds. Asks the
 // Windows time service, so it leaves no trace in the web log.
@@ -32,6 +39,43 @@ const names = (dir) => { const l = fs.readdirSync(dir).filter((f) => /\.log$/i.t
 const newest = (dir, n) => names(dir)
   .map((f) => ({ f: path.join(dir, f), at: fs.statSync(path.join(dir, f)).mtimeMs })).sort((a, b) => b.at - a.at).slice(0, n).reverse();
 
+// A folder named in live.json can hold logs, or folders of logs, one for
+// each site (IIS keeps W3SVC1, W3SVC2 and so on under one folder). Only one
+// level down, and a link out of the named folder is left alone. Each folder
+// with logs gets a key, its place in the list and the folder's name below
+// it, so a card can ask for a line again even if other sites come and go.
+// The same folder named twice is read once.
+const SUB = /^[^\\/:*?"<>|\0]+$/;
+const hasLogs = (dir) => { try { return fs.readdirSync(dir).some((f) => /\.log$/i.test(f)); } catch { return false; } };
+function folders(logs, trouble) {
+  const out = [], seen = new Set();
+  const add = (key, dir) => { const r = fs.realpathSync.native(dir); if (!seen.has(r)) { seen.add(r); out.push({ key, dir }); } };
+  logs.forEach((base, i) => {
+    try {
+      const real = fs.realpathSync.native(base);
+      if (hasLogs(base)) add(String(i), base);
+      for (const e of fs.readdirSync(base, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
+        if (e.name.startsWith('.') || !SUB.test(e.name)) continue;
+        const dir = path.join(base, e.name);
+        let r; try { r = fs.realpathSync.native(dir); } catch { continue; }
+        if (path.dirname(r) !== real || !fs.statSync(r).isDirectory() || !hasLogs(dir)) continue;   // a link elsewhere, a file, or no logs
+        add(`${i}/${e.name}`, dir);
+      }
+    } catch (e) { trouble(e); }
+  });
+  return out;
+}
+
+// The folder a key names, or null. The same checks as when it was found.
+function folderOf(logs, key) {
+  const m = /^(\d{1,4})(?:\/(.+))?$/.exec(key || ''); if (!m) return null;
+  const base = logs[+m[1]]; if (typeof base !== 'string') return null;
+  if (m[2] === undefined) return base;
+  if (!SUB.test(m[2]) || m[2].startsWith('.')) return null;
+  const dir = path.join(base, m[2]);
+  return path.dirname(fs.realpathSync.native(dir)) === fs.realpathSync.native(base) ? dir : null;
+}
+
 async function live(q, s) {
   const c = config();
   if (!c || !c.logs || !c.logs.length) { s.writeHead(404).end(); return; }
@@ -41,9 +85,13 @@ async function live(q, s) {
   let timer = null;
   const gap = await clockGap(c.clock);
   if (!open) return;
-  say('hello', { gap, folders: c.logs.length });
+  const trouble = (e) => say('trouble', { text: `Can't read the log folder (${e.code || 'error'}).` });
+  let dirs = folders(c.logs, () => {});
+  say('hello', { gap, folders: dirs.length });
   const at = new Map(), fields = new Map();          // how far into each file we've read
-  const names = nameSites(c.logs.map((d) => ({ name: '', dirs: d.split(/[\\/]+/).filter(Boolean) })));
+  let names = {};
+  const nameAll = () => { const n = nameSites(dirs.map((x) => ({ name: '', dirs: x.dir.split(/[\\/]+/).filter(Boolean) }))); names = Object.fromEntries(dirs.map((x, i) => [x.key, n[i]])); };
+  nameAll();
 
   // Each line goes out with where it starts in its file, so a card can ask
   // for it again (see /api/line) and the page needn't keep them all.
@@ -72,7 +120,8 @@ async function live(q, s) {
   const sweep = (first) => {
     if (first || Date.now() - looked > 60e3) {                 // look for new files once a minute
       looked = Date.now(); list = [];
-      for (const [d, dir] of c.logs.entries()) { try { list.push(...newest(dir, first ? 3 : 2).map((x) => ({ ...x, d }))); } catch (e) { say('trouble', { text: `Can't read the log folder (${e.code || 'error'}).` }); } }
+      dirs = folders(c.logs, trouble); nameAll();                // sites that have started logging since
+      for (const { key: d, dir } of dirs) { try { list.push(...newest(dir, first ? 3 : 2).map((x) => ({ ...x, d }))); } catch (e) { trouble(e); } }
     }
     const old = Date.now() + gap - 27 * 3600e3;
     for (const { f, d, at: m } of list) if (!first || m > old) read(f, d, first);
@@ -82,19 +131,21 @@ async function live(q, s) {
 }
 
 // One line of a log that live mode follows, read again when a card shows it.
-// Only a .log file right inside a folder named in live.json, after following
-// any links; only from the start of a line; never more than 64 KB of it.
+// Only a .log file right inside a folder named in live.json, or in a folder
+// right below one, after following any links; only from the start of a
+// line; never more than 64 KB of it.
 const MOST = 65536;
 function line(u, s) {
   const send = (code, o) => { s.writeHead(code, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' }).end(JSON.stringify(o)); };
   const int = (v) => (/^\d{1,15}$/.test(v || '') ? Number(v) : NaN);                         // plain digits only
-  const c = config(), d = int(u.get('dir')), name = u.get('file') || '', from = int(u.get('at')), len = u.has('len') ? int(u.get('len')) : MOST;
-  if (!c || !Array.isArray(c.logs) || !Number.isInteger(d) || d < 0 || d >= c.logs.length) return send(400, { why: 'no such folder' });
+  const c = config(), name = u.get('file') || '', from = int(u.get('at')), len = u.has('len') ? int(u.get('len')) : MOST;
+  let folder = null; try { folder = c && Array.isArray(c.logs) ? folderOf(c.logs, u.get('dir')) : null; } catch { folder = null; }
+  if (!folder) return send(400, { why: 'no such folder' });
   if (!/^[^\\/:*?"<>|\0]+\.log$/i.test(name) || name !== path.basename(name) || name.startsWith('.')) return send(400, { why: 'not a log file name' });
   if (!Number.isSafeInteger(from) || from < 0 || !Number.isSafeInteger(len) || len < 1) return send(400, { why: 'no such place in a file' });
   let fd;
   try {
-    const dir = fs.realpathSync.native(c.logs[d]), real = fs.realpathSync.native(path.join(c.logs[d], name));
+    const dir = fs.realpathSync.native(folder), real = fs.realpathSync.native(path.join(folder, name));
     if (path.dirname(real) !== dir) return send(403, { why: 'not in that folder' });          // a link that leads somewhere else
     fd = fs.openSync(real, 'r'); const st = fs.fstatSync(fd);
     if (!st.isFile()) return send(403, { why: 'not a file' });
