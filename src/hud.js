@@ -226,7 +226,7 @@ export class Hud {
       : e.status === 403 ? ' The server refused it (403).' : e.status === 401 ? ' The server asked for a password (401).' : e.status === 405 ? " The server doesn't accept that kind of request (405)."
       : e.status >= 500 ? ` The server hit an error (${e.status}).` : e.status >= 400 ? ` The server turned it down (${e.status}).`
       : e.status === 304 ? " Nothing had changed, so the server didn't send it again." : e.status >= 300 ? ' It was sent on to another address.' : '';
-    $('c-why').textContent = e.q.why + end;
+    $('c-why').textContent = e.q.why + end + (e.sentBy ? ' A redirect had sent them here a moment before.' : '');
     const day = this.day, when = `${ZONES[this.zone].full.format(day.t0 + e.t * 1000)} ${this.zone === 'utc' ? 'UTC' : 'local time'}`;
     const rows = [['From', placeName(e.city)], ['Address', day.real ? e.ip : `${e.ip} (made up)`], ['Time', when], ['Sent by', e.ua]];
     if (e.q.cve) rows.splice(1, 0, ['Known as', e.q.cve]);

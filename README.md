@@ -72,11 +72,20 @@ ordinary requests are split by the answer.
 - **Mint, Redirects.** An ordinary request answered with a 3xx: sent on to
   another address, such as the https one, or told that nothing had changed
   since the browser's last copy (304). One that was sent on bounces off
-  the server. If the visitor asked for the new address, it only hops back
-  a little way. If they never did, it goes all the way home, and a ring
-  shows where. Browsers follow at once; many robots don't. "Followed" means
-  the next request from the same address and browser name came within ten
-  seconds: a good guess, not a certainty.
+  the server. The next request from the same address and browser name,
+  within ten seconds, says what happened next:
+  - **Followed.** The bounce hops back a little way. Once it's back, what
+    they asked for next flies in on its own, in its own color: served,
+    not found, another redirect (which bounces again), or the same probe
+    or attack, sent on to the secure address first. It counts as its own
+    kind, and its card says a redirect sent it there.
+  - **Not followed.** Nothing came, or a probe for something else: a
+    robot that gave up, or a scanner moving on down its list. It goes all
+    the way home, and a ring shows where.
+
+  Browsers follow at once; many robots never do. It's a good guess, not a
+  certainty. The request that follows may set off a moment later than it
+  really came, so the two don't fly at once.
 - **White, Not found.** An ordinary request that missed, such as an old
   link. Real logs call this Errors.
 - **Amber, Probe.** Looking for passwords, logins or weak spots. Most
@@ -96,9 +105,10 @@ something. It doesn't mean anyone got in.
 - **Drag** to turn the Earth, **wheel or pinch** to move in and out, and
   **right-drag** to tilt.
 - **Click an arc** to see who sent it and what it was after. "Ride along"
-  flies with it. "Only this visitor" hides everyone else, in the sky, the
-  counts and the timeline, so you can see when they came and how often they
-  came back.
+  flies with it; with a redirect it rides the bounce too, then on to what
+  they asked for next, or all the way home. "Only this visitor" hides
+  everyone else, in the sky, the counts and the timeline, so you can see
+  when they came and how often they came back.
 - **Show entry**, on a request from your own logs, opens its line exactly as
   the server wrote it. Point at a part to see what it is, or copy the line.
   If you opened logs from several sites, the card also says which site it
@@ -122,6 +132,12 @@ something. It doesn't mean anyone got in.
   press. The Sound button turns it off, and it stays off next time.
   Minimized or behind another window, it plays on and you still hear it.
   The copy on a website goes quiet.
+
+  A page served rings a soft bell and a redirect a round bong, like
+  something bouncing. Probes and pages that aren't there knock on the
+  shield. An attack snarls over a low growl, loud enough to be heard over
+  the rest, which dips for a moment to let it through. NemesIIS goes off
+  like a small explosion.
 
 ![A request's card with its line from the log, all made up](docs/entry.jpg)
 
@@ -148,8 +164,8 @@ The cog at the bottom right has seven settings. They're all remembered.
 - **List beside the map** is for Flat Earth. The map makes room for the
   list, so the whole world stays in view. Turn it off to have a bigger map
   with the list over it. Windows under 1,000 pixels wide always do that.
-- **Hum** is the low sound of space. Turn it off to hear only the bells for
-  pages that got served and the knocks on the shield.
+- **Hum** is the low sound of space. Turn it off to hear only the
+  requests.
 
 ![The same attacks on the flat map, with night over the Americas](docs/flat.jpg)
 

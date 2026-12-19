@@ -117,7 +117,13 @@ async function main() {
   const due = [];                          // arrivals still to come, soonest first
   const sun = new THREE.Vector3(), moon = new THREE.Vector3(), v = new THREE.Vector3(), v2 = new THREE.Vector3(), v3 = new THREE.Vector3(), turn = new THREE.Quaternion(), swing = new THREE.Quaternion();
 
+  // A redirect's bounce, by the redirect. What the visitor asked for next
+  // sets off once that bounce is back, even if it really came sooner: one
+  // after the other reads better than both at once.
+  const hops = new WeakMap();
   function launch(e, t0, opt) {
+    const h = e.sentBy && hops.get(e.sentBy);
+    if (h && arcs.slots[h.i] === h) t0 = Math.max(t0, h.lands + 0.15);
     if (!placed(e)) {                      // no place to draw it from: just show the answer
       if (t0 < S.now - 1) return null;
       if (turnedAway(e)) shield.hit(v.copy(shield.S).multiplyScalar(2), KINDS[e.kind].color, S.now, 0.7); else shield.land();
@@ -126,7 +132,7 @@ async function main() {
     const arc = arcs.launch(e, spot(e.city), shield.S, S.now, SHIELD_R, { ...opt, t0, map: S.flat ? flat : null });
     let i = due.length; while (i > 0 && due[i - 1].lands > arc.lands) i--;
     due.splice(i, 0, arc);
-    if (bounces(e)) arcs.bounce(arc, e.followed === false && heard(e));
+    if (bounces(e)) hops.set(e, arcs.bounce(arc, e.followed === false && heard(e)));
     return arc;
   }
   // Live, the next ten seconds may not be in yet. Until they are, a redirect
@@ -305,39 +311,84 @@ async function main() {
   };
 
   // ---- riding along with one request --------------------------------------
+  // A redirect goes on after it lands: the ride rides its bounce, and if
+  // they followed, what they asked for next, and so on down a chain. One
+  // not followed is ridden all the way home.
   function ride(e, opt = {}) {
     act.close();
     if (!placed(e)) return;
-    const A = spot(e.city), ang = Math.acos(clamp(A.dot(shield.S), -1, 1));
-    const secs = opt.secs ?? clamp(4.5 + 3.2 * ang, 5, 10), lift = 0.030 + 0.045 * ang;
-    const arc = launch(e, S.now + (opt.lead ?? 1.5), { dur: secs, lift });
-    arc.special = true; S.riding = { arc, speed: S.speed }; S.speed = Math.min(S.speed, 30); S.playing = true;
-    const L = ang * (1 + lift), gap = 0.15 / L, up = new THREE.Vector3(), ahead = new THREE.Vector3(), m = new THREE.Matrix4(), side = new THREE.Vector3();
-    const endGap = (SHIELD_R + 0.06) / L;                 // in close at the end, to see the shield
-    const at = (t, out) => { if (t >= 0) return curve(arc, Math.min(t, 1), out); curve(arc, 0, out); curve(arc, 0.01, ahead).sub(out).multiplyScalar(-t / 0.01); return out.sub(ahead).normalize().multiplyScalar(1.0); };
-    const flip = e.seed > 0.5 ? 1 : -1;
+    const first = fly(e, opt);
+    S.riding = { arc: first.arc, speed: S.speed }; S.speed = Math.min(S.speed, 30); S.playing = true;
+    let leg = first, was = null, swap = 0;
+    const p0 = new THREE.Vector3(), q0 = new THREE.Quaternion();
     rig.startRide({
       fov: rig.baseFov > 40 ? 66 : 52,
       pose(_, p, q) {
-        const h = (S.now - arc.t0) / arc.dur, near = smooth(arc.stop - 0.30, arc.stop, h);
-        const back = mix(gap, endGap, near);
-        const ct = Math.min(h, arc.stop) - back;
-        at(ct, p); up.copy(p).normalize();
-        at(Math.max(0, Math.min(h, arc.stop)) + 0.02, v2); side.copy(v2).sub(p).cross(up).normalize();
-        p.addScaledVector(up, 0.046 - 0.006 * near).addScaledVector(side, flip * (0.020 + 0.022 * near));
-        if (p.length() < 1.035) p.setLength(1.035);
-        at(clamp(h, 0.02, arc.stop) + 0.01, v2); ahead.copy(v2).sub(p); const D = ahead.length(); ahead.divideScalar(D);
-        const slope = ahead.dot(up); ahead.addScaledVector(up, -slope).normalize();        // level
-        const dip = Math.acos(Math.min(1, 1 / p.length()));                              // how far down the horizon is
-        const pitch = clamp(slope, -0.9, 0.9) * 0.5 - dip * 0.86;
-        v2.copy(p).addScaledVector(ahead, D * Math.cos(pitch)).addScaledVector(up, D * Math.sin(pitch));
-        v2.lerp(v.copy(shield.S).multiplyScalar(1 + SHIELD_R * 0.45), smooth(0.25, 1, near) * 0.85);
-        m.lookAt(p, v2, up); q.setFromRotationMatrix(m);
-        return S.now > arc.lands + 2.6;
+        if (S.now > leg.arc.lands + 0.1) {
+          const n = after(leg);
+          if (n) { was = leg; leg = n; swap = S.now; if (!n.arc.bounce) S.riding.arc = n.arc; S.riding.legs = (S.riding.legs || 1) + 1; }
+        }
+        const over = leg.pose(p, q);
+        // from one leg to the next, the camera swings across rather than jumps
+        if (was) {
+          const k = ease(clamp((S.now - swap) / 1.2, 0, 1));
+          if (k >= 1) was = null;
+          else { was.pose(p0, q0); const L = mix(p0.length(), p.length(), k); p.copy(p0.normalize().lerp(p.normalize(), k).normalize().multiplyScalar(L)); q.copy(q0.slerp(q, k)); }
+        }
+        return over;
       },
       onEnd: () => endRide(true),
     });
     hud.card(null); state();
+  }
+  // what comes after a leg: a redirect's bounce, then what they asked for next
+  function after(leg) {
+    const e = leg.arc.e;
+    if (!leg.arc.bounce) {
+      const b = bounces(e) && leg.hop;
+      return b && arcs.slots[b.i] === b ? { arc: b, pose: follow(b) } : null;
+    }
+    if (leg.arc.home) return null;
+    const i = firstAfter(day.ev, e.t);
+    for (let k = Math.max(0, i - 50); k < day.ev.length && day.ev[k].t <= e.t + 10; k++) {
+      const x = day.ev[k];
+      if (x.sentBy === e) return placed(x) ? fly(x, { lead: 0.15 }) : null;
+    }
+    return null;
+  }
+  function fly(e, opt = {}) {
+    const A = spot(e.city), ang = Math.acos(clamp(A.dot(shield.S), -1, 1));
+    const secs = opt.secs ?? clamp(4.5 + 3.2 * ang, 5, 10), lift = 0.030 + 0.045 * ang;
+    const arc = launch(e, S.now + (opt.lead ?? 1.5), { dur: secs, lift });
+    arc.special = true;
+    return { arc, hop: hops.get(e), pose: follow(arc) };
+  }
+  // the camera behind the head of one arc. Into the server it closes in to
+  // see the shield; a bounce flies on away from it.
+  function follow(arc) {
+    const e = arc.e, toServer = !arc.bounce;
+    const A = arc.A, B = arc.B, ang = Math.max(arc.ang ?? Math.acos(clamp(A.clone().normalize().dot(B.clone().normalize()), -1, 1)), 1e-3);
+    const L = ang * (1 + arc.lift), gap = 0.15 / L, up = new THREE.Vector3(), ahead = new THREE.Vector3(), m = new THREE.Matrix4(), side = new THREE.Vector3();
+    const endGap = toServer ? (SHIELD_R + 0.06) / L : gap;
+    const at = (t, out) => { if (t >= 0) return curve(arc, Math.min(t, 1), out); curve(arc, 0, out); curve(arc, 0.01, ahead).sub(out).multiplyScalar(-t / 0.01); return out.sub(ahead).normalize().multiplyScalar(1.0); };
+    const flip = e.seed > 0.5 ? 1 : -1;
+    return (p, q) => {
+      const h = (S.now - arc.t0) / arc.dur, near = toServer ? smooth(arc.stop - 0.30, arc.stop, h) : 0;
+      const back = mix(gap, endGap, near);
+      const ct = Math.min(h, arc.stop) - back;
+      at(ct, p); up.copy(p).normalize();
+      at(Math.max(0, Math.min(h, arc.stop)) + 0.02, v2); side.copy(v2).sub(p).cross(up).normalize();
+      p.addScaledVector(up, 0.046 - 0.006 * near).addScaledVector(side, flip * (0.020 + 0.022 * near));
+      if (p.length() < 1.035) p.setLength(1.035);
+      at(clamp(h, 0.02, arc.stop) + 0.01, v2); ahead.copy(v2).sub(p); const D = ahead.length(); ahead.divideScalar(D);
+      const slope = ahead.dot(up); ahead.addScaledVector(up, -slope).normalize();        // level
+      const dip = Math.acos(Math.min(1, 1 / p.length()));                              // how far down the horizon is
+      const pitch = clamp(slope, -0.9, 0.9) * 0.5 - dip * 0.86;
+      v2.copy(p).addScaledVector(ahead, D * Math.cos(pitch)).addScaledVector(up, D * Math.sin(pitch));
+      if (toServer) v2.lerp(v.copy(shield.S).multiplyScalar(1 + SHIELD_R * 0.45), smooth(0.25, 1, near) * 0.85);
+      m.lookAt(p, v2, up); q.setFromRotationMatrix(m);
+      return S.now > arc.lands + (toServer ? 2.6 : 1.4);
+    };
   }
   function endRide(now) { if (!S.riding) return; S.speed = S.riding.speed; S.riding = null; rig.stopRide(); state(); if (now) tour.next = 0; }
 
